@@ -37,9 +37,10 @@ import org.robolectric.shadows.ShadowDialog
  * into `app/build/screen-tour/<normal|largest>/`. Run it before every push that changes a screen, and look at every
  * picture:
  *
- *     ./gradlew :app:testDebugUnitTest --tests '*ScreenTour' -Plubelink.screenTour=true
+ *     scripts/run-selected-tests.sh '*ScreenTour' -- -Plubelink.screenTour=true
  *
- * Skipped unless asked for, so ordinary unit runs cost nothing. The emulator's pictures, from full CI runs, are the
+ * which fails unless both sizes executed (Gradle alone passes a tour skipped for want of the property). Skipped unless
+ * asked for, so ordinary unit runs cost nothing. The emulator's pictures, from full CI runs, are the
  * reference. Dialog windows are laid out at the screen's size by JvmDialogWindowShadow, so every shot, the Add/Edit
  * dialog included, is drawn here too.
  */
@@ -64,7 +65,7 @@ class ScreenTour(private val fontScale: Float, private val size: String) {
             compose.activity.windowManager).views.last()
         for (action in listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP))
             top.dispatchKeyEvent(android.view.KeyEvent(action, android.view.KeyEvent.KEYCODE_BACK))
-    }
+    }.apply { outsideProblem = { TourDriver.fontScaleProblem(fontScale, compose.activity.resources.configuration.fontScale) } }
 
     @After fun cleanUp() {
         RuntimeEnvironment.setFontScale(1f)
@@ -89,7 +90,8 @@ class ScreenTour(private val fontScale: Float, private val size: String) {
                 Surface(Modifier.fillMaxSize()) {
                     // A new LubeLinkApp after connecting, as the app has after its Setup screen.
                     key(connected) {
-                        CompositionLocalProvider(LocalStationLookups provides ScreenshotGarage.stationLookups) {
+                        CompositionLocalProvider(LocalStationLookups provides ScreenshotGarage.stationLookups,
+                            com.kramttocs.lubelink.ui.LocalStationMapView provides ScreenshotGarage.stationMap) {
                             LubeLinkApp(settings)
                         }
                     }
@@ -110,9 +112,11 @@ class ScreenTour(private val fontScale: Float, private val size: String) {
 
     private fun draw(shots: List<TourShot>) {
         for (shot in shots) {
-            val ok = runCatching { shot.reach(driver); compose.awaitCondition(5_000) { true }; passTime(700) }
+            val ok = runCatching { shot.reach(driver); compose.awaitCondition(5_000) { true }; passTime(700)
+                driver.assertIntended(shot) }
                 .onFailure { failures += "$size/${shot.name}: ${it.message}" }.isSuccess
-            save(File(out, "${shot.name}${if (ok) "" else "-FAILED"}.png"))
+            runCatching { save(File(out, "${shot.name}${if (ok) "" else "-FAILED"}.png")) }
+                .onFailure { failures += "$size/${shot.name} (picture): ${it.message}" }
             if (ok) runCatching { shot.leave(driver) }.onFailure { failures += "$size/${shot.name} (leaving): ${it.message}" }
         }
     }
@@ -132,7 +136,7 @@ class ScreenTour(private val fontScale: Float, private val size: String) {
                 dialog.draw(canvas)
                 canvas.restore()
             }
-            file.outputStream().use { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            TourDriver.writePicture(file.name, { file.outputStream() }) { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }
         }
     }
 }

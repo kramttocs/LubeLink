@@ -33,7 +33,12 @@ public final class SyntheticServer implements AutoCloseable {
         FUEL_POST_EXTRAS_OBJECT, FUEL_POST_EXTRAS_NULL, FUEL_POST_EXTRAS_NUMBER, FUEL_POST_EXTRAS_ABSENT,
         FUEL_POST_EXTRAS_NO_VALUE, FUEL_POST_EXTRAS_EMPTY, FUEL_POST_EXTRAS_NULL_VALUE,
         // An Edit snapshot, and an Edit read-back, with an entry that lacks its value member.
-        FUEL_EDIT_NO_VALUE, FUEL_PUT_READBACK_NO_VALUE }
+        FUEL_EDIT_NO_VALUE, FUEL_PUT_READBACK_NO_VALUE,
+        // Vehicle add, edit and delete: the write reaches the server, then its reply is lost (DROP), is a 408, 429 or
+        // 500, or is a 200 that is not JSON (HTML). Each must be sent once and be uncertain.
+        VEHICLE_POST_DROP, VEHICLE_POST_408, VEHICLE_POST_429, VEHICLE_POST_500, VEHICLE_POST_HTML,
+        VEHICLE_PUT_DROP, VEHICLE_PUT_408, VEHICLE_PUT_429, VEHICLE_PUT_500, VEHICLE_PUT_HTML,
+        VEHICLE_DELETE_DROP, VEHICLE_DELETE_408, VEHICLE_DELETE_429, VEHICLE_DELETE_500, VEHICLE_DELETE_HTML }
     private final Mode mode;
     private final SSLServerSocket server;
     private final ExecutorService threads = Executors.newCachedThreadPool(task -> {
@@ -51,6 +56,8 @@ public final class SyntheticServer implements AutoCloseable {
     private final Future<?> acceptLoop;
     public final String baseUrl;
     private static final String CAR = "[{\"id\":1,\"imageLocation\":\"/defaults/noimage.png\",\"year\":2015,\"make\":\"Example\",\"model\":\"Sedan\",\"isElectric\":false,\"useHours\":false}]";
+    /** A vehicle with every field the vehicle writes read (docs/API-CONTRACT.md). */
+    private static final String FULL_CAR = "[{\"id\":1,\"imageLocation\":\"/defaults/noimage.png\",\"mapLocation\":\"\",\"year\":2015,\"make\":\"Example\",\"model\":\"Sedan\",\"licensePlate\":\"TEST-NET\",\"purchaseDate\":\"\",\"soldDate\":\"\",\"purchasePrice\":0,\"soldPrice\":0,\"isElectric\":false,\"isDiesel\":false,\"useHours\":false,\"odometerOptional\":false,\"extraFields\":[],\"tags\":[],\"hasOdometerAdjustment\":false,\"odometerMultiplier\":1,\"odometerDifference\":0,\"dashboardMetrics\":[],\"vehicleIdentifier\":\"LicensePlate\"}]";
     private static final String RECORD = "{\"id\":15,\"vehicleId\":1,\"date\":\"2026-10-12\",\"odometer\":\"1200\",\"cost\":\"10.00\",\"description\":\"Inspection\",\"notes\":\"\",\"tags\":\"\",\"files\":[],\"extraFields\":[]}";
     private static final String LITERAL_NULL = RECORD.replace("\"notes\":\"\"", "\"notes\":\"null\"");
     private static final String FILES = "[{\"name\":\"synthetic.pdf\",\"location\":\"/uploads/test\"}]";
@@ -122,10 +129,13 @@ public final class SyntheticServer implements AutoCloseable {
         return out.toString(StandardCharsets.UTF_8);
     }
     private static void respond(OutputStream out, int status, String text) throws IOException {
+        respond(out, status, "application/json", text);
+    }
+    private static void respond(OutputStream out, int status, String type, String text) throws IOException {
         byte[] body = text.getBytes(StandardCharsets.UTF_8);
         String phrase = status == 200 ? "OK" : status == 204 ? "No Content" : "Rejected";
         out.write(("HTTP/1.1 " + status + " " + phrase + "\r\n" +
-            "Content-Type: application/json\r\nContent-Length: " + body.length + "\r\nConnection: keep-alive\r\n\r\n")
+            "Content-Type: " + type + "\r\nContent-Length: " + body.length + "\r\nConnection: keep-alive\r\n\r\n")
             .getBytes(StandardCharsets.US_ASCII));
         out.write(body); out.flush();
     }
@@ -147,7 +157,21 @@ public final class SyntheticServer implements AutoCloseable {
                         length = Integer.parseInt(header.substring(header.indexOf(':')+1).trim());
                 }
                 String requestBody = readBody(in, length);
-                if (method.equals("GET") && path.equals("/api/vehicles")) { respond(out, 200, CAR); continue; }
+                boolean vehicleMode = mode.name().startsWith("VEHICLE_");
+                if (method.equals("GET") && path.equals("/api/vehicles")) { respond(out, 200, vehicleMode ? FULL_CAR : CAR); continue; }
+                if (vehicleMode && ((method.equals("POST") && path.equals("/api/vehicles/add")) ||
+                        (method.equals("PUT") && path.equals("/api/vehicles/update")) ||
+                        (method.equals("DELETE") && path.equals("/api/vehicles/delete?id=1")))) {
+                    (method.equals("POST") ? posts : method.equals("PUT") ? puts : deletes).incrementAndGet();
+                    String outcome = mode.name().substring(mode.name().lastIndexOf('_') + 1);
+                    if (!mode.name().startsWith("VEHICLE_" + method + "_")) throw new IOException("Unexpected " + method + " in " + mode);
+                    switch (outcome) {
+                        case "DROP" -> { return; } // the write is applied; its reply is lost
+                        case "HTML" -> respond(out, 200, "text/html", "<html>Signed in</html>");
+                        default -> respond(out, Integer.parseInt(outcome), "{}");
+                    }
+                    continue;
+                }
                 if (method.equals("GET") && path.equals("/api/extrafields")) {
                     respond(out, 200, "[{\"recordType\":\"GasRecord\",\"extraFields\":[{\"name\":\"LubeLink Gas Station\",\"isRequired\":\"False\",\"fieldType\":\"Text\"},{\"name\":\"LubeLink Station Address\",\"isRequired\":\"False\",\"fieldType\":\"Text\"}]}]"); continue;
                 }
@@ -258,7 +282,10 @@ public final class SyntheticServer implements AutoCloseable {
                     };
                     if (mode == Mode.DELETE_400_ABSENT || mode == Mode.DELETE_404_ABSENT ||
                         mode == Mode.DELETE_204_ABSENT || mode == Mode.DELETE_400_VERIFY_FAIL) present = false;
-                    respond(out, code, code == 204 ? "" : "{\"success\":false}"); continue;
+                    // LubeLogger's captured refusals: 403 "Access Denied" (error-editor-delete), otherwise
+                    // "Invalid Record Id" (error-delete-missing).
+                    String refusal = "{\"success\":false,\"message\":\"" + (code == 403 ? "Access Denied" : "Invalid Record Id") + "\"}";
+                    respond(out, code, code == 204 ? "" : refusal); continue;
                 }
                 respond(out, 404, "{}");
             }

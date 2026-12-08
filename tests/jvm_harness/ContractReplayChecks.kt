@@ -407,6 +407,110 @@ fun main(args: Array<String>) = runBlocking {
                 "Record no longer exists. Refresh History or Calendar.")
             server.reset()
         }
+
+        section("Record writes: only LubeLogger's own refusal or a rejected key is definite; any other answer keeps the write uncertain") {
+            val wrong = mutableListOf<String>()
+            val deletePath = "/api/vehicle/servicerecords/delete?id=1"
+            val odd = listOf(Triple(302, "text/html", "<html>Sign in</html>"), Triple(403, "text/html", "<html>Forbidden</html>"),
+                Triple(404, "application/json", ""), Triple(400, "text/html", "<html>Bad Request</html>"))
+            for ((status, type, body) in odd) {
+                server.reset()
+                server.queueRaw("DELETE", deletePath, status, type, body)
+                val snapshot = manager.prepare(wagon, service)
+                val e = runCatching { manager.delete(snapshot) }.exceptionOrNull()
+                if (e !is LubeLoggerEditorApi.WriteUncertainException) wrong += "DELETE $status $type: ${e?.javaClass?.simpleName}: ${e?.message}"
+                server.reset()
+                server.queueRaw("POST", "/api/vehicle/servicerecords/add?vehicleId=1", status, type, body)
+                val a = runCatching { editor.addRecord(wagon, wagon.id, serviceSnapshot.draft.copy(description = "Added")) }.exceptionOrNull()
+                if (a !is LubeLoggerEditorApi.WriteUncertainException) wrong += "POST $status $type: ${a?.javaClass?.simpleName}: ${a?.message}"
+                server.reset()
+                server.queueRaw("PUT", "/api/vehicle/servicerecords/update", status, type, body)
+                val u = runCatching { editor.updateRecord(wagon, wagon.id, serviceSnapshot, serviceSnapshot.draft.copy(description = "Edited")) }.exceptionOrNull()
+                if (u !is LubeLoggerEditorApi.WriteUncertainException) wrong += "PUT $status $type: ${u?.javaClass?.simpleName}: ${u?.message}"
+            }
+            check(wrong.isEmpty()) { wrong.joinToString("; ") }
+            // Controls: LubeLogger's captured refusals stay definite.
+            server.reset()
+            server.queue("DELETE", deletePath, "error-editor-delete")
+            val refused = runCatching { manager.delete(manager.prepare(wagon, service)) }.exceptionOrNull()
+            check(refused is LubeLoggerManagerApi.ManagerException) { "captured 403 refusal: ${refused?.javaClass?.simpleName}" }
+            server.reset()
+            server.queueRaw("PUT", "/api/vehicle/servicerecords/update", 400, "application/json", """{"success":false,"message":"Synthetic refusal"}""")
+            val editRefused = runCatching { editor.updateRecord(wagon, wagon.id, serviceSnapshot, serviceSnapshot.draft.copy(description = "Edited")) }.exceptionOrNull()
+            check(editRefused is LubeLoggerEditorApi.EditorApiException && editRefused !is LubeLoggerEditorApi.WriteUncertainException) {
+                "a success:false refusal: ${editRefused?.javaClass?.simpleName}" }
+        }
+
+        section("Record writes: only LubeLogger's exact refusal is one; a near-refusal or an unreadable success flag keeps the write uncertain") {
+            val wrong = mutableListOf<String>()
+            val deletePath = "/api/vehicle/servicerecords/delete?id=1"
+            val nearRefusals = listOf(
+                "application/json" to """{"success":"false","message":"Access Denied"}""",
+                "application/json" to """{"success":false,"message":42}""",
+                "application/json" to """{"success":false}""",
+                "application/json" to """{"success":false,"message":"  "}""",
+                "text/plain" to """{"success":false,"message":"Access Denied"}""")
+            for ((type, body) in nearRefusals) {
+                server.reset()
+                server.queueRaw("DELETE", deletePath, 403, type, body)
+                val d = runCatching { manager.delete(manager.prepare(wagon, service)) }.exceptionOrNull()
+                if (d !is LubeLoggerEditorApi.WriteUncertainException) wrong += "DELETE 403 $type $body: ${d?.javaClass?.simpleName}"
+                server.reset()
+                server.queueRaw("POST", "/api/vehicle/servicerecords/add?vehicleId=1", 403, type, body)
+                val a = runCatching { editor.addRecord(wagon, wagon.id, serviceSnapshot.draft.copy(description = "Added")) }.exceptionOrNull()
+                if (a !is LubeLoggerEditorApi.WriteUncertainException) wrong += "POST 403 $type $body: ${a?.javaClass?.simpleName}"
+                server.reset()
+                server.queueRaw("PUT", "/api/vehicle/servicerecords/update", 403, type, body)
+                val u = runCatching { editor.updateRecord(wagon, wagon.id, serviceSnapshot, serviceSnapshot.draft.copy(description = "Edited")) }.exceptionOrNull()
+                if (u !is LubeLoggerEditorApi.WriteUncertainException) wrong += "PUT 403 $type $body: ${u?.javaClass?.simpleName}"
+            }
+            // A 2xx delete answer whose success flag is neither true nor LubeLogger's refusal, with the record still listed.
+            for (body in listOf("""{"success":"pending"}""", """{"success":null}""", """{"success":0}""")) {
+                server.reset()
+                val snapshot = manager.prepare(wagon, service)
+                server.queueRaw("DELETE", deletePath, 200, "application/json", body)
+                val d = runCatching { manager.delete(snapshot) }.exceptionOrNull()
+                if (d !is LubeLoggerEditorApi.WriteUncertainException) wrong += "DELETE 200 $body: ${d?.javaClass?.simpleName}"
+            }
+            check(wrong.isEmpty()) { wrong.joinToString("; ") }
+            // Controls: the exact refusal stays definite at 403 and, with the record still listed, after a 2xx.
+            server.reset()
+            server.queueRaw("POST", "/api/vehicle/servicerecords/add?vehicleId=1", 403, "application/json; charset=utf-8",
+                """{"success":false,"message":"Access Denied"}""")
+            val addRefused = runCatching { editor.addRecord(wagon, wagon.id, serviceSnapshot.draft.copy(description = "Added")) }.exceptionOrNull()
+            check(addRefused is LubeLoggerEditorApi.EditorApiException && addRefused !is LubeLoggerEditorApi.WriteUncertainException) {
+                "the exact refusal: ${addRefused?.javaClass?.simpleName}" }
+            server.reset()
+            val snapshot = manager.prepare(wagon, service)
+            server.queueRaw("DELETE", deletePath, 200, "application/json", """{"success":false,"message":"Synthetic refusal"}""")
+            val deleteRefused = runCatching { manager.delete(snapshot) }.exceptionOrNull()
+            check(deleteRefused is LubeLoggerManagerApi.ManagerException) { "a 2xx refusal, still listed: ${deleteRefused?.javaClass?.simpleName}" }
+            server.reset()
+        }
+
+        section("A record list with a zero, negative or repeated ID is unreadable, never proof that a deleted record is gone") {
+            val readPath = "/api/vehicle/servicerecords?vehicleId=1&id=1"
+            val wrong = mutableListOf<String>()
+            for (list in listOf("""[{"vehicleId":1,"id":0}]""", """[{"vehicleId":1,"id":-7}]""",
+                    """[{"vehicleId":1,"id":77},{"vehicleId":1,"id":77}]""")) {
+                server.reset()
+                val snapshot = manager.prepare(wagon, service)
+                server.queue("GET", readPath, "servicerecords-by-id") // the check before the delete
+                server.queueRaw("DELETE", "/api/vehicle/servicerecords/delete?id=1", 200, "application/json", """{"success":true}""")
+                server.queueRaw("GET", readPath, 200, "application/json", list)
+                val e = runCatching { manager.delete(snapshot) }.exceptionOrNull()
+                if (e !is LubeLoggerEditorApi.WriteUncertainException) wrong += "$list: ${e?.javaClass?.simpleName ?: "deleted"}"
+            }
+            check(wrong.isEmpty()) { wrong.joinToString("; ") }
+            check(runCatching { ResponseFields("ids").recordWithId(JSONArray("""[{"vehicleId":1,"id":0}]"""), VehicleId(1), RecordId(1)) }
+                .exceptionOrNull() is UnreadableResponseException)
+            server.reset()
+            val snapshot = manager.prepare(wagon, service)
+            server.queue("GET", readPath, "servicerecords-by-id")
+            server.queueRaw("DELETE", "/api/vehicle/servicerecords/delete?id=1", 200, "application/json", """{"success":true}""")
+            server.queueRaw("GET", readPath, 200, "application/json", "[]")
+            manager.delete(snapshot) // control: an empty list after the delete is absence
+        }
     }
     println("Passed $passed contract replay checks against ${args[1]}; $failed failed")
     check(failed == 0) { "$failed contract replay checks failed" }

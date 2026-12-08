@@ -1,0 +1,7 @@
+{
+  "success": true,
+  "message": "Vehicle Added",
+  "additionalData": {
+    "vehicleId": 4
+  }
+}

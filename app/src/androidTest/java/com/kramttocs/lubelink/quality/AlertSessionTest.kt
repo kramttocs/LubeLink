@@ -8,6 +8,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.kramttocs.lubelink.core.GarageData
 import com.kramttocs.lubelink.core.MaintenanceReminder
+import com.kramttocs.lubelink.core.ReminderAlertChanges
 import com.kramttocs.lubelink.core.ReminderAlertCommit
 import com.kramttocs.lubelink.core.ReminderId
 import com.kramttocs.lubelink.core.ReminderNotificationScheduler
@@ -67,7 +68,7 @@ class AlertSessionTest {
         val inPost = CountDownLatch(1)
         val release = CountDownLatch(1)
         val check = Thread {
-            ReminderAlertCommit.commit(context, config, scope, epoch, garage, canPost = { true },
+            ReminderAlertCommit.commit(context, config, scope, epoch, garage, ReminderAlertChanges.vehicles, canPost = { true },
                 post = { _: Notification -> inPost.countDown(); release.await(10, TimeUnit.SECONDS); true },
                 withdraw = {})
         }.apply { start() }

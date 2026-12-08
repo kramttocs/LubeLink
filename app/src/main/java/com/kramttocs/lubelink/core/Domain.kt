@@ -39,7 +39,7 @@ data class Vehicle(
     val details: VehicleDetails? = null
 ) {
     val displayName: String get() = MaintenanceRules.lineForDisplay(listOf(year.takeIf { it > 0 }?.toString().orEmpty(), make, model)
-        .filter { it.isNotBlank() }.joinToString(" ").ifBlank { "Vehicle $id" })
+        .filter { it.isNotBlank() }.joinToString(" ").ifBlank { MaintenanceRules.vehicleFallbackLabel(id) })
 }
 
 /**
@@ -159,6 +159,10 @@ object ReminderRecordRules {
 
 /** Pure Kotlin rules, exercised by tests without an Android SDK. */
 object MaintenanceRules {
+    /** The label for a vehicle with no year, make or model, or one no longer in the Garage: built from its key for
+     * display only, never parsed back or used as a key. */
+    fun vehicleFallbackLabel(id: VehicleId): String = "Vehicle $id"
+
     const val DISPLAY_NOTES_MAX_CHARS = 5000
     const val DISPLAY_NOTES_MAX_LINES = 200
 

@@ -17,6 +17,8 @@ VOCABULARY = {'LubeLink Gas Station', 'LubeLink Station Address'}  # upstream fi
 VOCABULARY |= {'Oil change', 'Tire rotation', 'Cabin air filter', 'Brake inspection', 'Wiper blades'}
 HOSTS = {'schemas.android.com', 'overpass-api.de', 'overpass.private.coffee', 'api.geoapify.com',
          'tiles.openfreemap.org'}
+# The credit links the station search shows (OD-86): pages opened in the browser, never called by the app.
+HOSTS |= {'www.geoapify.com', 'www.openstreetmap.org', 'openfreemap.org', 'www.openmaptiles.org'}
 
 samples = {line.strip() for line in (root / 'tests/sample-values.txt').read_text(encoding='utf-8').splitlines()
            if line.strip() and not line.startswith('#')}

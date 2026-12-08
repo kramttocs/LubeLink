@@ -136,7 +136,7 @@ class DesignIdeasUiTest {
         open()
         openVehicle("2019 Honda CR-V")
         driver.tapDescription("Vehicle details")
-        driver.waitFor("From LubeLogger; edit them there.")
+        driver.waitFor("From LubeLogger. Purchase and sale details are edited there.")
         listOf("SYN-101", "Gasoline", "Miles", "Mar 14, 2019 · \$27,450.00", "family, commuter").forEach {
             assertTrue("Shows $it", shows(it))
         }

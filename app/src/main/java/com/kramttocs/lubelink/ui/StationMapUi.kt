@@ -24,6 +24,25 @@ import org.maplibre.android.maps.MapView
 
 internal data class StationMapViewport(val latitude: Double, val longitude: Double, val zoom: Double)
 
+/** Draws the station map; tests replace it, since MapLibre's native library is not on the JVM. */
+internal interface StationMapView {
+    @Composable
+    fun Show(stations: List<FuelStation>, onSelect: (FuelStation) -> Unit, viewport: StationMapViewport?,
+             cameraRevision: Int, onUserMoved: (StationMapViewport, StationBounds) -> Unit, onMapFailure: () -> Unit,
+             modifier: Modifier)
+}
+
+/** The real map (MapLibre with OpenFreeMap tiles). */
+internal object MapLibreStationMap : StationMapView {
+    @Composable
+    override fun Show(stations: List<FuelStation>, onSelect: (FuelStation) -> Unit, viewport: StationMapViewport?,
+                      cameraRevision: Int, onUserMoved: (StationMapViewport, StationBounds) -> Unit,
+                      onMapFailure: () -> Unit, modifier: Modifier) =
+        StationMap(stations, onSelect, viewport, cameraRevision, onUserMoved, onMapFailure, modifier)
+}
+
+internal val LocalStationMapView = androidx.compose.runtime.staticCompositionLocalOf<StationMapView> { MapLibreStationMap }
+
 /** One read-only map for the same gas-station search results used by the Nearby list.
  * OpenFreeMap provides map imagery. Map taps never send requests to LubeLogger. */
 @Composable

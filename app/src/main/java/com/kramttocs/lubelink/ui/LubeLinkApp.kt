@@ -60,6 +60,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.kramttocs.lubelink.R
 import com.kramttocs.lubelink.ReminderDestination
+import com.kramttocs.lubelink.core.VehicleCleanup
+import com.kramttocs.lubelink.core.vehicleWriteOnDevice
+import com.kramttocs.lubelink.core.WriteAction
 import com.kramttocs.lubelink.core.CornerStyle
 import com.kramttocs.lubelink.core.HistoryFilter
 import com.kramttocs.lubelink.core.ImageDiskCache
@@ -113,7 +116,10 @@ fun LubeLinkApp(settings: SecureConfig, destination: ReminderDestination? = null
 @Composable
 private fun AppShell(settings: SecureConfig, destination: ReminderDestination?, onDestinationHandled: () -> Unit,
                      cornerStyle: CornerStyle, onCornerStyleChanged: (CornerStyle) -> Unit) {
-    var connected by remember { mutableStateOf(!settings.readApiKey().isNullOrBlank()) }
+    // Connected needs a key and a server address the app can use; a saved address it cannot use (a damaged file)
+    // opens Setup, where the connection is entered again.
+    var connected by remember { mutableStateOf(!settings.readApiKey().isNullOrBlank() && settings.baseUrlReadable &&
+        MaintenanceRules.allowedServerUrl(settings.baseUrl) != null) }
     if (!connected) {
         SetupScreen(settings) { connected = true }
         return
@@ -131,6 +137,13 @@ private fun AppShell(settings: SecureConfig, destination: ReminderDestination?, 
     val account = rememberAccountData(api, settings)
     val nav = rememberNavigationState()
     val editor = rememberEditorSession()
+    val vehicleForm = rememberVehicleForm()
+    val vehicleCleanup = remember(appContext, settings) {
+        object : VehicleCleanup {
+            override suspend fun around(write: suspend (forget: (VehicleId) -> Boolean) -> Unit) =
+                vehicleWriteOnDevice(appContext, settings, write)
+        }
+    }
 
     // Local display preferences.
     var showFuel by remember { mutableStateOf(settings.includeFuel) }
@@ -364,8 +377,11 @@ private fun AppShell(settings: SecureConfig, destination: ReminderDestination?, 
                         settings.lastVehicleId = vehicleId
                     },
                     onReports = { nav.openReports(null) },
-                    // OD-38: LubeLogger's main page, where its own "+" adds a vehicle.
-                    onAddVehicle = { uriHandler.openUri(settings.baseUrl.trimEnd('/') + "/") }
+                    // OD-95: LubeLink's Add form with an Editor key; without one, LubeLogger's main page, where its
+                    // own "+" adds a vehicle (OD-38, OD-96).
+                    onAddVehicle = { if (editorEnabled) vehicleForm.beginAdd()
+                        else uriHandler.openUri(vehiclePageUrl(settings.baseUrl, null)) },
+                    addOpensForm = editorEnabled
                 )
                 nav.tab == Tab.HOME && selected != null -> VehicleScreen(
                     selected, visibleGarage, api, vehicleHistory.records, vehicleHistory.loading,
@@ -377,7 +393,10 @@ private fun AppShell(settings: SecureConfig, destination: ReminderDestination?, 
                     onLogReminder = if (editorEnabled) beginFromReminder else null,
                     onEdit = if (editorEnabled) beginEdit else null,
                     onCopy = if (editorEnabled) beginCopy else null,
-                    onDelete = if (managerEnabled) beginDelete else null
+                    onDelete = if (managerEnabled) beginDelete else null,
+                    onEditVehicle = if (editorEnabled) ({ vehicleForm.beginEdit(selected.id) }) else null,
+                    onDeleteVehicle = if (managerEnabled && currentManagerKey.isNotBlank())
+                        ({ vehicleForm.deleteTarget = selected.id }) else null
                 )
                 nav.tab == Tab.HISTORY -> HistoryScreen(
                     visibleGarage, nav.selectedId,
@@ -510,9 +529,34 @@ private fun AppShell(settings: SecureConfig, destination: ReminderDestination?, 
             LaunchedEffect(record) { editor.deleteTarget = null }
         }
     }
-    WriteSafetyHost(appContext) { notice ->
+    if (vehicleForm.isOpen && editorEnabled && visibleGarage != null) {
+        val openedSession = vehicleForm.session
+        val editing = vehicleForm.editId?.let { id -> visibleGarage.vehicles.firstOrNull { it.id == id } }
+        // An Edit whose vehicle is no longer shown closes; it never reopens as an Add.
+        if (vehicleForm.editId != null && editing == null) LaunchedEffect(openedSession) { vehicleForm.closeIfCurrent(openedSession) }
+        else key(openedSession) {
+            VehicleFormDialog(editing, editing?.let { MaintenanceRules.vehicleContextLabel(it, account.nicknames[it.id]) },
+                settings.baseUrl, currentApiKey, vehicleCleanup,
+                onDismiss = { vehicleForm.closeIfCurrent(openedSession) })
+        }
+    }
+    vehicleForm.deleteTarget?.let { id ->
+        val vehicle = visibleGarage?.vehicles?.firstOrNull { it.id == id }
+        if (vehicle != null && managerEnabled && currentManagerKey.isNotBlank()) {
+            DeleteVehicleDialog(vehicle, account.nicknames[vehicle.id], settings.baseUrl, currentManagerKey, vehicleCleanup,
+                onDismiss = { vehicleForm.deleteTarget = null })
+        } else LaunchedEffect(id) { vehicleForm.deleteTarget = null }
+    }
+    WriteSafetyHost(appContext) { notice, intent ->
         editor.close()
         editor.deleteTarget = null
+        if (intent.isVehicle) {
+            vehicleForm.close()
+            vehicleForm.deleteTarget = null
+            // A deleted vehicle's page closes; the Garage reloads without it. An add was started from the Garage,
+            // which reloads with the new vehicle (OD-96).
+            if (intent.action == WriteAction.DELETE) intent.vehicleId?.let { nav.forgetVehicle(it) }
+        }
         reload++
         // Use the composition-owned scope: WriteSafety returning to Idle cancels the host's effect,
         // but must not cancel the success Snackbar with it.

@@ -16,8 +16,16 @@ interface RecordDeleteGateway {
     suspend fun delete(snapshot: LubeLoggerManagerApi.DeleteSnapshot)
 }
 
-/** Separate Manager credential used ONLY for deleting one verified record. */
-class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : RecordDeleteGateway {
+/** What the vehicle delete dialogs need from LubeLogger. Production is [LubeLoggerManagerApi]; UI tests use a fake. */
+interface VehicleDeleteGateway {
+    /** Read-only: checks the vehicle is the one the Garage showed and notes its stored fields. */
+    suspend fun prepareVehicleDelete(vehicle: Vehicle): VehicleDeletePlan
+    /** Returns only once LubeLogger confirmed the delete and no longer lists the vehicle. */
+    suspend fun deleteVehicle(plan: VehicleDeletePlan)
+}
+
+/** Separate Manager credential used ONLY for deleting one verified record or vehicle. */
+class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : RecordDeleteGateway, VehicleDeleteGateway {
     private val base = MaintenanceRules.allowedServerUrl(baseUrl)
         ?: throw IllegalArgumentException("A valid HTTPS server is required")
 
@@ -105,7 +113,10 @@ class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : Re
             // A response can be 204/empty or JSON; an explicit rejection is not an acknowledgement.
             if (reply.isNotEmpty()) {
                 val parsed = runCatching { JSONObject(String(reply, Charsets.UTF_8)) }.getOrNull()
-                if (parsed?.has("success") == true && !parsed.optBoolean("success")) {
+                if (parsed?.has("success") == true && parsed.opt("success") != true) {
+                    // A success flag that is neither true nor LubeLogger's refusal says nothing about the outcome.
+                    if (VehicleWriteRules.refusalIn(parsed) == null) throw LubeLoggerEditorApi.WriteUncertainException(
+                        "LubeLogger's answer to the delete could not be read. Check LubeLogger before any new write.")
                     // Never repeat DELETE. Check the record before classifying a rejected reply.
                     val stillThere = try { recordById(snapshot.ref) }
                         catch (_: Exception) {
@@ -128,6 +139,65 @@ class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : Re
             }
         if (after != null) throw LubeLoggerEditorApi.WriteUncertainException(
             "Delete was acknowledged but record still appears in LubeLogger. Check the web interface.")
+    }
+
+    private fun vehicleRow(id: VehicleId, source: String): JSONObject? =
+        VehicleWriteRules.row(JSONArray(request("GET", "/api/vehicles", managerKey).toString(Charsets.UTF_8)), id, source)
+
+    override suspend fun prepareVehicleDelete(vehicle: Vehicle): VehicleDeletePlan = withContext(Dispatchers.IO) {
+        require(vehicle.id.isValid)
+        val row = vehicleRow(vehicle.id, "the vehicle list")
+            ?: throw ManagerException("This vehicle is no longer in LubeLogger. Refresh the Garage.")
+        if (!VehicleWriteRules.matchesShown(row, vehicle, "the vehicle list"))
+            throw ManagerException("Vehicle information changed. Refresh the Garage before deleting.")
+        VehicleDeletePlan(vehicle, VehicleWriteRules.deleteSignature(row), VehicleWriteRules.identifierLine(row, "the vehicle list"))
+    }
+
+    /**
+     * Deletes the vehicle and, with it, all its records. Only a 2xx `success: true` followed by the vehicle's absence
+     * from a separate read is "deleted"; any other answer is uncertain, except a refusal while the vehicle is still
+     * listed, which is definite. Never resent.
+     */
+    override suspend fun deleteVehicle(plan: VehicleDeletePlan): Unit = withContext(Dispatchers.IO) {
+        val id = plan.vehicle.id
+        require(id.isValid)
+        try {
+            val row = vehicleRow(id, "the vehicle list")
+                ?: throw ManagerException("This vehicle is no longer in LubeLogger. Nothing was deleted; refresh the Garage.")
+            if (!VehicleWriteRules.matchesShown(row, plan.vehicle, "the vehicle list") ||
+                VehicleWriteRules.identifierLine(row, "the vehicle list") != plan.identifier ||
+                VehicleWriteRules.deleteSignature(row) != plan.signature)
+                throw ManagerException("This vehicle changed in LubeLogger since you confirmed. Nothing was deleted; open it again.")
+        } catch (e: ManagerException) { throw e
+        } catch (e: UnreadableResponseException) { throw ManagerException("${e.message} No delete sent.")
+        } catch (_: Exception) {
+            throw ManagerException("Unable to verify the vehicle before deleting. No delete sent.")
+        }
+        val unconfirmed = LubeLoggerEditorApi.VEHICLE_UNCONFIRMED
+        /** Whether the vehicle is still listed; a read that fails is uncertain. */
+        fun stillListed(): Boolean = try { vehicleRow(id, "the vehicle check") != null }
+            catch (_: Exception) { throw VehicleWriteUncertainException(unconfirmed, id) }
+        val reply = try { request("DELETE", "/api/vehicles/delete?id=$id", managerKey) }
+            catch (e: VehicleRefusedException) {
+                // A refusal is definite only while the vehicle is still there: a DELETE that reached LubeLogger twice
+                // is refused the second time although the first deleted it.
+                if (stillListed()) {
+                    // "Invalid Vehicle Id" while the vehicle is listed: say what happened, not that it is gone.
+                    if (e.message == VehicleWriteRules.refusal(400, "Invalid Vehicle Id", "Manager key"))
+                        throw VehicleRefusedException("LubeLogger did not delete this vehicle. Nothing was changed.",
+                            e.httpStatus ?: 400)
+                    throw e
+                }
+                throw VehicleWriteUncertainException("LubeLogger refused the delete, but the vehicle is no longer listed. " +
+                    "Check the Garage in LubeLogger.", id)
+            }
+            catch (_: Exception) { throw VehicleWriteUncertainException(unconfirmed, id) }
+        val confirmed = try { JSONObject(String(reply, Charsets.UTF_8)).opt("success") == true }
+            catch (_: Exception) { false }
+        if (!confirmed) throw VehicleWriteUncertainException("LubeLogger did not confirm the delete. Check the Garage in " +
+            "LubeLogger before trying again.", id)
+        if (stillListed()) throw VehicleWriteUncertainException("LubeLogger confirmed the delete, but the vehicle is " +
+            "still listed. Check the Garage in LubeLogger.", id)
     }
 
     private fun verifyVehicleIdentity(vehicle: Vehicle) {
@@ -180,7 +250,9 @@ class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : Re
         require(key.isNotBlank())
         val allowedGet = path == "/api/whoami" || path == "/api/vehicles" ||
             path.matches(Regex("^/api/vehicle/(?:servicerecords|repairrecords|upgraderecords|gasrecords)\\?vehicleId=[1-9][0-9]*&id=[1-9][0-9]*(?:&useMPG=true&useUKMPG=false)?$"))
-        val allowedDelete = path.matches(Regex("^/api/vehicle/(?:servicerecords|repairrecords|upgraderecords|gasrecords)/delete\\?id=[1-9][0-9]*$"))
+        val vehicleDelete = method == "DELETE" && path.matches(Regex("^/api/vehicles/delete\\?id=[1-9][0-9]*$"))
+        val allowedDelete = vehicleDelete ||
+            path.matches(Regex("^/api/vehicle/(?:servicerecords|repairrecords|upgraderecords|gasrecords)/delete\\?id=[1-9][0-9]*$"))
         require((method == "GET" && allowedGet) || (method == "DELETE" && allowedDelete))
         val connection = URL(base + path).openConnection() as HttpsURLConnection
         try {
@@ -204,6 +276,14 @@ class LubeLoggerManagerApi(baseUrl: String, private val managerKey: String) : Re
             if (status !in 200..299) {
                 if (method == "DELETE" && (status >= 500 || status == 408 || status == 429))
                     throw LubeLoggerEditorApi.WriteUncertainException("Delete returned HTTP $status. Verify in LubeLogger before retrying.")
+                if (method == "DELETE") {
+                    // Only LubeLogger's own refusal or a rejected key shows nothing was deleted; any other answer (a
+                    // redirect, a page that is not LubeLogger's, a reply only shaped like a refusal) is uncertain.
+                    val message = errorBody(connection)?.let { VehicleWriteRules.refusalMessage(it, connection.contentType) }
+                    if (message == null && status != 401)
+                        throw LubeLoggerEditorApi.WriteUncertainException("Delete returned HTTP $status. Verify in LubeLogger before retrying.")
+                    if (vehicleDelete) throw VehicleRefusedException(VehicleWriteRules.refusal(status, message, "Manager key"), status)
+                }
                 throw ManagerException(httpFailureMessage(status, "Manager key"),
                     httpStatus = if (method == "DELETE" || reportStatus) status else null)
             }

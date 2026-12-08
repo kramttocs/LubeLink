@@ -2,6 +2,9 @@ package com.kramttocs.lubelink.quality
 
 import android.content.Context
 import android.location.Location
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import com.kramttocs.lubelink.core.FuelStation
 import com.kramttocs.lubelink.core.FuelStationLookup
 import com.kramttocs.lubelink.core.StationBounds
@@ -60,6 +63,24 @@ internal object ScreenshotGarage {
             FuelStation("Synthetic Fuel Stop With A Long Name", latitude = 0.51, longitude = 0.5, distanceMeters = 800),
             FuelStation("Synthetic Corner Garage", latitude = 0.52, longitude = 0.5, distanceMeters = 1600)),
             StationSearchProvider.GEOAPIFY, skipped = 2)
+    }
+
+    /** Stands in for MapLibre in the tour's Map shot: MapLibre's native library is not on the JVM, and on the
+     * emulator it would fetch tiles from the internet. A plain panel with the stations as rows, so the picture shows
+     * the page's own layout (the map's credits under it), not MapLibre's own controls. */
+    val stationMap: com.kramttocs.lubelink.ui.StationMapView = object : com.kramttocs.lubelink.ui.StationMapView {
+        @androidx.compose.runtime.Composable
+        override fun Show(stations: List<FuelStation>, onSelect: (FuelStation) -> Unit,
+                          viewport: com.kramttocs.lubelink.ui.StationMapViewport?, cameraRevision: Int,
+                          onUserMoved: (com.kramttocs.lubelink.ui.StationMapViewport, StationBounds) -> Unit,
+                          onMapFailure: () -> Unit, modifier: androidx.compose.ui.Modifier) {
+            androidx.compose.foundation.layout.Column(modifier.then(
+                androidx.compose.ui.Modifier.background(androidx.compose.ui.graphics.Color(0xFF2E3A33)))
+                .then(androidx.compose.ui.Modifier.padding(12.dp))) {
+                androidx.compose.material3.Text("Synthetic map", color = androidx.compose.ui.graphics.Color.White)
+                stations.forEach { androidx.compose.material3.Text("● ${it.name}", color = androidx.compose.ui.graphics.Color(0xFFF5C518)) }
+            }
+        }
     }
 
     /** Nearby opens on its List view for the account at [baseUrl] with the screenshot key (the picker's per-account
@@ -135,13 +156,18 @@ internal object ScreenshotGarage {
         .put("mapLocation", JSONObject.NULL).put("year", c.year).put("make", c.make).put("model", c.model)
         // The vehicle details dialog: the CR-V has a purchase and tags, the F-150 runs on diesel, the rest
         // have none set (LubeLogger's null dates and 0 prices).
-        .put("licensePlate", "SYN-${100 + c.id}")
+        // The Kubota is identified by a custom field, as a farm machine without a plate is (vehicle Edit shot).
+        .put("licensePlate", if (c.hours) JSONObject.NULL else "SYN-${100 + c.id}")
         .put("purchaseDate", if (c.id == 1) "2019-03-14" else JSONObject.NULL).put("soldDate", JSONObject.NULL)
         .put("purchasePrice", if (c.id == 1) 27450 else 0).put("soldPrice", 0).put("isElectric", c.electric)
-        .put("isDiesel", c.id == 2).put("useHours", c.hours).put("odometerOptional", false).put("extraFields", JSONArray())
+        .put("isDiesel", c.id == 2).put("useHours", c.hours).put("odometerOptional", false)
+        .put("extraFields", if (c.hours) JSONArray().put(field("Asset Tag", "FARM-07", 0)).put(field("Barn", "North shed", 0))
+            .put(field("Seats", "1", 1)) else JSONArray())
         .put("tags", if (c.id == 1) JSONArray().put("family").put("commuter") else JSONArray())
         .put("hasOdometerAdjustment", false).put("odometerMultiplier", 1).put("odometerDifference", 0)
-        .put("dashboardMetrics", JSONArray()).put("vehicleIdentifier", "LicensePlate")
+        .put("dashboardMetrics", JSONArray()).put("vehicleIdentifier", if (c.hours) "Asset Tag" else "LicensePlate")
+    private fun field(name: String, value: String, type: Int) =
+        JSONObject().put("name", name).put("value", value).put("fieldType", type).put("isRequired", false)
 
     internal fun reminderJson(r: Reminder) = JSONObject().put("vehicleId", r.car).put("id", r.id)
         .put("description", r.description).put("urgency", r.urgency).put("metric", r.metric).put("userMetric", r.metric)
@@ -191,7 +217,12 @@ internal object ScreenshotGarage {
             route == "/api/vehicle/reminders/all" -> JSONArray(servedReminders().map(::reminderJson)).toString()
             route == "/api/extrafields" -> JSONArray().put(JSONObject().put("recordType", "GasRecord").put("extraFields",
                 JSONArray().put(JSONObject().put("name", "LubeLink Gas Station").put("isRequired", false).put("fieldType", "Text"))
-                    .put(JSONObject().put("name", "LubeLink Station Address").put("isRequired", false).put("fieldType", "Text")))).toString()
+                    .put(JSONObject().put("name", "LubeLink Station Address").put("isRequired", false).put("fieldType", "Text"))))
+                // Vehicle custom fields as a farm might set them up: Barn is required on Add, Seats is a number.
+                .put(JSONObject().put("recordType", "VehicleRecord").put("extraFields", JSONArray()
+                    .put(JSONObject().put("name", "Asset Tag").put("isRequired", false).put("fieldType", "Text"))
+                    .put(JSONObject().put("name", "Barn").put("isRequired", true).put("fieldType", "Text"))
+                    .put(JSONObject().put("name", "Seats").put("isRequired", false).put("fieldType", "Number")))).toString()
             route.startsWith("/api/vehicle/") -> {
                 val parts = route.removePrefix("/api/vehicle/").split('/')
                 val kind = parts[0]

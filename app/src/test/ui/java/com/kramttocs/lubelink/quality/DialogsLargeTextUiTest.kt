@@ -218,13 +218,13 @@ class DialogsLargeTextUiTest {
         compose.onAllNodes(hasContentDescription("Choose a description")).onFirst().assertIsDisplayed()
     }
 
-    /** OD-49: the vehicle details dialog, and History's reading line and reminders-due panel. */
+    /** OD-49 and OD-95: the vehicle details dialog with its Edit action (no Manager key here, so no Delete), and History's reading line and reminders-due panel. */
     @Test fun vehicleDetailsAndTheHistoryPanel() {
         appAtLargestText()
         driver.tap("2019 Honda CR-V")
         driver.tapDescription("Vehicle details")
         assertReadable(listOf("License plate", "Mar 14, 2019 · \$27,450.00", "family, commuter",
-            "From LubeLogger; edit them there."), listOf("Close"))
+            "From LubeLogger. Purchase and sale details are edited there.", "Edit vehicle"), listOf("Close"))
         driver.tap("Close")
         driver.tap("History")
         assertReadable(listOf("48,210 mi", "1 reminder due", "Tire rotation"), listOf("Reminders"))

@@ -1,0 +1,4 @@
+{
+  "success": false,
+  "message": "Input object invalid, Fuel Type must be either Gasoline, Diesel, or Eletric"
+}

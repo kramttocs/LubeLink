@@ -90,9 +90,10 @@ public class StreamingReplayProbe {
         try (SSLServerSocket server = (SSLServerSocket) context.getServerSocketFactory().createServerSocket(0)) {
             server.setSoTimeout(300);
             int port = server.getLocalPort();
+            // Accepts until the probe closes the server: a slow machine must not run out of a fixed accept window
+            // and turn a POST that never reached the server into a false "uncertain".
             Future<?> acceptor = pool.submit(() -> {
-                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(9);
-                while (System.nanoTime() < deadline) {
+                while (!server.isClosed()) {
                     try {
                         SSLSocket incoming = (SSLSocket) server.accept();
                         pool.submit(() -> handle(incoming, writes));

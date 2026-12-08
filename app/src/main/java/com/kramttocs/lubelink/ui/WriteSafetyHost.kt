@@ -11,16 +11,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.unit.dp
+import com.kramttocs.lubelink.core.RecordWriteIntent
 import com.kramttocs.lubelink.core.WriteAction
 import com.kramttocs.lubelink.core.WriteSuccessNotice
 
 /**
- * The one completion path for every record write: a confirmed success unlocks and calls
+ * The one completion path for every record and vehicle write: a confirmed success unlocks and calls
  * [onConfirmedSuccess] with its notice; pending, failed and uncertain outcomes (including a lock
  * recovered after restart) show a dialog that only the matching resolution can dismiss.
  */
 @Composable
-internal fun WriteSafetyHost(appContext: Context, onConfirmedSuccess: (notice: String) -> Unit) {
+internal fun WriteSafetyHost(appContext: Context,
+                             onConfirmedSuccess: (notice: String, intent: RecordWriteIntent) -> Unit) {
     val writeState = WriteSafety.state
     // A recovered marker can clear while writeState remains Idle. Observe the
     // revision and re-read persisted state only when its identity actually changes.
@@ -36,7 +38,7 @@ internal fun WriteSafetyHost(appContext: Context, onConfirmedSuccess: (notice: S
         val success = writeState as? WriteSafety.State.Success ?: return@LaunchedEffect
         if (WriteSafety.unresolved(appContext) != null) return@LaunchedEffect
         WriteSafety.acknowledge(appContext, checkedServer = false)
-        onConfirmedSuccess(WriteSuccessNotice.message(success.intent))
+        onConfirmedSuccess(WriteSuccessNotice.message(success.intent), success.intent)
     }
     if ((writeState !is WriteSafety.State.Idle && writeState !is WriteSafety.State.Success) ||
         unconfirmedWrite != null) {
@@ -44,6 +46,8 @@ internal fun WriteSafetyHost(appContext: Context, onConfirmedSuccess: (notice: S
         val pending = writeState is WriteSafety.State.Pending
         val uncertain = writeState is WriteSafety.State.Uncertain ||
             (writeState is WriteSafety.State.Idle && unconfirmedWrite != null)
+        // An interrupted write this build cannot name (an unknown or damaged code) is worded for any write.
+        val noun = if (operationIntent?.isVehicle == true) "vehicle" else "record"
         val description = when (writeState) {
             is WriteSafety.State.Pending -> "Processing ${writeState.description}. Do not exit or retry."
             is WriteSafety.State.Failed -> "No change confirmed: ${writeState.message}"
@@ -53,16 +57,18 @@ internal fun WriteSafetyHost(appContext: Context, onConfirmedSuccess: (notice: S
         AlertDialog(
             onDismissRequest = { /* Never dismiss pending, failed or uncertain operations outside their resolution flow. */ },
             title = { LubeDialogTitle(if (pending && operationIntent?.action == WriteAction.DELETE)
-                "Deleting record…" else when {
-                pending -> "Saving record…"
-                uncertain -> "Verify record before continuing"
+                "Deleting $noun…" else when {
+                pending -> "Saving $noun…"
+                uncertain -> if (operationIntent == null) "Check LubeLogger before continuing" else "Verify $noun before continuing"
                 else -> "Operation not confirmed"
             }) },
             text = {
                 DialogBody(spacing = 8.dp) {
                     Text(description)
                     if (uncertain) {
-                        Text("Check this record in the LubeLogger web interface before retrying or making another change. If unsure, keep this lock in place.")
+                        Text((if (operationIntent == null) "Check the LubeLogger web interface" else
+                            "Check this $noun in the LubeLogger web interface") +
+                            " before retrying or making another change. If unsure, keep this lock in place.")
                         LabeledCheckbox(if (operationIntent?.action == WriteAction.DELETE)
                                 "I checked LubeLogger and reconciled this deletion"
                                 else "I checked LubeLogger and reconciled this write",

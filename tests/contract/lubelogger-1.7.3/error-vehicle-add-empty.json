@@ -1,0 +1,4 @@
+{
+  "success": false,
+  "message": "Input object invalid, Year, Make, Model, Identifier, and FuelType cannot be empty."
+}

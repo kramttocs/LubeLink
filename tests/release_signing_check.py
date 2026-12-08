@@ -40,12 +40,21 @@ try:
     (repo / 'scripts').mkdir(parents=True)
     shutil.copy2(SCRIPT, repo / 'scripts/build-signed-release.sh')
     (repo / 'app.txt').write_text('synthetic source 1\n')
+    # As in this project: a file Git checks out with CRLF (gradlew.bat, by .gitattributes), so its bytes on disk are
+    # never the blob's.
+    (repo / '.gitattributes').write_text('*.bat text eol=crlf\n')
+    (repo / 'tool.bat').write_text('@echo off\nrem synthetic\n')
+    # A HEAD .gitignore with a pattern a file under the app's source could match (the review of the v2.6 changes).
+    (repo / '.gitignore').write_text('*.key\n')
     env0 = {k: v for k, v in os.environ.items() if k not in SECRETS and not k.startswith('GIT_')}
     env0.update(GIT_AUTHOR_NAME='Synthetic', GIT_AUTHOR_EMAIL='synthetic@example.invalid',
                 GIT_COMMITTER_NAME='Synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
     subprocess.run(['git', 'init', '-q', '-b', 'main', str(repo)], check=True, env=env0)
     git(repo, 'add', '-A'); subprocess.run(['git', '-C', str(repo), 'commit', '-qm', 'one'], check=True, env=env0)
     tagged = git(repo, 'rev-parse', 'HEAD')
+    (repo / 'tool.bat').unlink(); git(repo, 'checkout', '-q', '--', 'tool.bat')
+    if b'\r\n' not in (repo / 'tool.bat').read_bytes():
+        failures.append('set-up: tool.bat was not checked out with CRLF')
     (repo / 'app.txt').write_text('synthetic source 2\n')
     subprocess.run(['git', '-C', str(repo), 'commit', '-qam', 'two'], check=True, env=env0)
     other = git(repo, 'rev-parse', 'HEAD')
@@ -56,8 +65,8 @@ try:
     temp = work / 'temp'; temp.mkdir()
     out = work / 'out'
 
-    def run(commit, secrets=()):
-        env = dict(env0, ANDROID_HOME=str(work / 'sdk'), RUNNER_TEMP=str(temp))
+    def run(commit, secrets=(), extra_env=None):
+        env = dict(env0, ANDROID_HOME=str(work / 'sdk'), RUNNER_TEMP=str(temp), **(extra_env or {}))
         env.update({k: 'synthetic-value' for k in secrets})
         if SECRETS[0] in secrets: env[SECRETS[0]] = 'bm90IGEga2V5'  # base64 of "not a key"
         r = subprocess.run(['bash', str(repo / 'scripts/build-signed-release.sh'), str(out), *([commit] if commit else [])],
@@ -89,6 +98,136 @@ try:
     code, text = run(tagged, SECRETS)
     check('source with an added file', code == 1 and 'local changes' in text, f'exit {code}: {text.strip()}')
     (repo / 'added.txt').unlink()
+    # Git settings that change what `git status` shows must not hide a change from the guard.
+    hidden = [
+        ('an added file with untracked files hidden from status', lambda: git(repo, 'config', 'status.showUntrackedFiles', 'no'),
+         lambda: (repo / 'added.txt').write_text('not committed\n'), 'local changes'),
+        ('an added file ignored only by .git/info/exclude', lambda: ((repo / '.git/info').mkdir(exist_ok=True),
+         (repo / '.git/info/exclude').write_text('added.txt\n')), lambda: (repo / 'added.txt').write_text('x\n'), 'local changes'),
+        ('an added file ignored only by a personal excludes file', lambda: ((work / 'personal-ignore').write_text('added.txt\n'),
+         git(repo, 'config', 'core.excludesFile', str(work / 'personal-ignore'))),
+         lambda: (repo / 'added.txt').write_text('x\n'), 'local changes'),
+        ('a changed file marked assume-unchanged', lambda: git(repo, 'update-index', '--assume-unchanged', 'app.txt'),
+         lambda: (repo / 'app.txt').write_text('changed after the commit\n'), 'local changes'),
+        ('a changed file marked skip-worktree', lambda: git(repo, 'update-index', '--skip-worktree', 'app.txt'),
+         lambda: (repo / 'app.txt').write_text('changed after the commit\n'), 'local changes'),
+        # The review of the first fix: changes git diff does not show.
+        ('a file turned to CRLF under text=auto', lambda: (repo / '.git/info').mkdir(exist_ok=True) or
+         (repo / '.git/info/attributes').write_text('* text=auto\n'),
+         lambda: (repo / 'app.txt').write_bytes(b'synthetic source 1\r\n'), 'local changes'),
+        # Bytes that are exactly Git's checkout form here are not a change (core.autocrlf on Windows, eol attributes).
+        ('a file in CRLF under core.autocrlf=true, as Git checks it out there', lambda: git(repo, 'config', 'core.autocrlf', 'true'),
+         lambda: (repo / 'app.txt').write_bytes(b'synthetic source 1\r\n'), 'could not be read'),
+        ('a file in CRLF under an eol=crlf attribute, as Git checks it out', lambda: ((repo / '.git/info').mkdir(exist_ok=True),
+         (repo / '.git/info/attributes').write_text('*.txt text eol=crlf\n')),
+         lambda: (repo / 'app.txt').write_bytes(b'synthetic source 1\r\n'), 'could not be read'),
+        # core.autocrlf never overrides a path's own attributes: an eol=lf or binary path is checked out unchanged.
+        ('a file in CRLF under core.autocrlf=true whose attribute says eol=lf', lambda: (git(repo, 'config', 'core.autocrlf', 'true'),
+         (repo / '.git/info').mkdir(exist_ok=True), (repo / '.git/info/attributes').write_text('*.txt text eol=lf\n')),
+         lambda: (repo / 'app.txt').write_bytes(b'synthetic source 1\r\n'), 'local changes'),
+        ('a file in CRLF under core.autocrlf=true marked binary', lambda: (git(repo, 'config', 'core.autocrlf', 'true'),
+         (repo / '.git/info').mkdir(exist_ok=True), (repo / '.git/info/attributes').write_text('*.txt binary\n')),
+         lambda: (repo / 'app.txt').write_bytes(b'synthetic source 1\r\n'), 'local changes'),
+        ('a line a clean filter removes', lambda: ((repo / '.git/info').mkdir(exist_ok=True),
+         (repo / '.git/info/attributes').write_text('*.txt filter=hide\n'),
+         git(repo, 'config', 'filter.hide.clean', "sed '/INJECTED/d'")),
+         lambda: (repo / 'app.txt').write_text('synthetic source 1\nINJECTED\n'), 'local changes'),
+        # The review of the v2.6 changes: a smudge filter in local settings made Git's "checkout form" the edited file
+        # itself, so any edit passed; only a pure line-ending difference from the commit is not a change.
+        ('an edit hidden by a smudge filter that outputs the file as it is', lambda: ((repo / '.git/info').mkdir(exist_ok=True),
+         (repo / '.git/info/attributes').write_text('*.txt filter=hide\n'),
+         git(repo, 'config', 'filter.hide.smudge', 'cat %f')),
+         lambda: (repo / 'app.txt').write_text('changed after the commit\n'), 'local changes'),
+        ('a file under the app source that HEAD\'s .gitignore ignores (it would be packaged)', lambda: None,
+         lambda: ((repo / 'app/src/main/res/raw').mkdir(parents=True), (repo / 'app/src/main/res/raw/extra.key').write_text('x\n')),
+         'local changes'),
+        ('a tracked file replaced by a folder', lambda: None,
+         lambda: ((repo / 'app.txt').unlink(), (repo / 'app.txt').mkdir()), 'deleted or replaced'),
+        ('an edit of the same size and time with core.checkStat=minimal',
+         lambda: git(repo, 'config', 'core.checkStat', 'minimal'),
+         lambda: (lambda st: ((repo / 'app.txt').write_text('synthetic source X\n'),
+                              os.utime(repo / 'app.txt', ns=(st.st_atime_ns, st.st_mtime_ns))))((repo / 'app.txt').stat()),
+         'local changes'),
+        ('an edit hidden by an fsmonitor hook that reports nothing',
+         lambda: ((work / 'quiet-hook').write_text('#!/bin/sh\nprintf "\\0"\n'), (work / 'quiet-hook').chmod(0o755),
+                  git(repo, 'config', 'core.fsmonitor', str(work / 'quiet-hook')), git(repo, 'status', '--porcelain')),
+         lambda: (repo / 'app.txt').write_text('changed after the commit\n'), 'local changes'),
+        ('a new file whose name differs only in case, with core.ignoreCase', lambda: git(repo, 'config', 'core.ignoreCase', 'true'),
+         lambda: (repo / 'APP.txt').write_text('another file\n'), 'local changes'),
+        ('an added file hidden by a .gitignore changed to ignore everything', lambda: None,
+         lambda: ((repo / '.gitignore').write_text('*\n'), (repo / 'added.txt').write_text('x\n')), 'local changes'),
+        ('an untracked nested repository', lambda: None,
+         lambda: subprocess.run(['git', 'init', '-q', str(repo / 'nested')], check=True), 'local changes'),
+        ('a deleted file', lambda: None, lambda: (repo / 'app.txt').unlink(), 'local changes'),
+        ('a new file added to the index', lambda: None,
+         lambda: ((repo / 'added.txt').write_text('staged\n'), git(repo, 'add', 'added.txt')), 'local changes'),
+        ('a new file marked intent-to-add', lambda: None,
+         lambda: ((repo / 'added.txt').write_text('intent\n'), git(repo, 'add', '-N', 'added.txt')), 'local changes'),
+    ]
+    for name, configure, change, expect in hidden:
+        configure()
+        change()
+        code, text = run(tagged, SECRETS)
+        check(f'source with {name}', code == 1 and expect in text, f'exit {code}: {text.strip()}')
+        # Undo: settings, marks and files, then the tag commit is clean again.
+        for key in ('status.showUntrackedFiles', 'core.excludesFile', 'core.autocrlf', 'filter.hide.clean', 'filter.hide.smudge',
+                    'core.checkStat', 'core.fsmonitor', 'core.ignoreCase'):
+            subprocess.run(['git', '-C', str(repo), 'config', '--unset', key], capture_output=True)
+        git(repo, 'reset', '-q')
+        git(repo, 'update-index', '--no-assume-unchanged', 'app.txt')   # one flag per call: given both, Git keeps a mark
+        git(repo, 'update-index', '--no-skip-worktree', 'app.txt')
+        (repo / '.git/info/exclude').unlink(missing_ok=True)
+        (repo / '.git/info/attributes').unlink(missing_ok=True)
+        for extra in ('added.txt', 'APP.txt', '.gitignore'):
+            (repo / extra).unlink(missing_ok=True)
+        shutil.rmtree(repo / 'nested', ignore_errors=True)
+        shutil.rmtree(repo / 'app', ignore_errors=True)
+        if (repo / 'app.txt').is_dir(): (repo / 'app.txt').rmdir()
+        git(repo, 'checkout', '-q', '--', 'app.txt', '.gitignore')
+    # Git's location variables inherited from the caller (GIT_DIR, GIT_WORK_TREE) point at a clean copy while the
+    # checkout the script builds is edited: the guard must judge the checkout it builds.
+    clone = work / 'clean-copy'
+    subprocess.run(['git', 'clone', '-q', str(repo), str(clone)], check=True, env=env0)
+    git(clone, 'checkout', '-q', tagged)
+    (repo / 'app.txt').write_text('changed after the commit\n')
+    code, text = run(tagged, SECRETS, {'GIT_DIR': str(clone / '.git'), 'GIT_WORK_TREE': str(clone)})
+    check('source edited while GIT_DIR and GIT_WORK_TREE name a clean copy', code == 1 and 'local changes' in text,
+          f'exit {code}: {text.strip()}')
+    git(repo, 'checkout', '-q', '--', 'app.txt')
+    shutil.rmtree(clone)
+    # A large index (over 64 KiB of `git ls-files -v`) with a marked, changed file sorting first: a guard that reads
+    # the list through a pipe that can stop early must still see it.
+    big = work / 'big'
+    (big / 'scripts').mkdir(parents=True)
+    shutil.copy2(SCRIPT, big / 'scripts/build-signed-release.sh')
+    for i in range(3000):
+        (big / f'f{i:05d}.txt').write_text(f'synthetic {i}\n')
+    (big / 'a-first.txt').write_text('synthetic first\n')
+    subprocess.run(['git', 'init', '-q', '-b', 'main', str(big)], check=True, env=env0)
+    git(big, 'add', '-A'); subprocess.run(['git', '-C', str(big), 'commit', '-qm', 'big'], check=True, env=env0)
+    git(big, 'update-index', '--assume-unchanged', 'a-first.txt')
+    (big / 'a-first.txt').write_text('changed under the mark\n')
+    env = dict(env0, ANDROID_HOME=str(work / 'sdk'), RUNNER_TEMP=str(temp), **{k: 'synthetic-value' for k in SECRETS})
+    env[SECRETS[0]] = 'bm90IGEga2V5'
+    results = [subprocess.run(['bash', str(big / 'scripts/build-signed-release.sh'), str(out), git(big, 'rev-parse', 'HEAD')],
+                              env=env, capture_output=True, text=True, timeout=120) for _ in range(5)]
+    check('source in a large repository with a marked, changed file sorting first (5 runs)',
+          all(r.returncode == 1 and 'local changes' in r.stdout + r.stderr for r in results),
+          '; '.join(f'exit {r.returncode}: {(r.stdout + r.stderr).strip()[:120]}' for r in results))
+    shutil.rmtree(big)
+    # A clean checkout where Git keeps core.fileMode=false and the executable bits are missing (Git for Windows, WSL on
+    # /mnt/c): only modes differ, which no build reads, so the guard lets it through.
+    git(repo, 'config', 'core.fileMode', 'false')
+    script = repo / 'scripts/build-signed-release.sh'
+    script.chmod(0o644)
+    code, text = run(tagged, SECRETS)
+    check('source with only file modes changed (core.fileMode=false)', code == 1 and 'could not be read' in text,
+          f'exit {code}: {text.strip()}')
+    script.chmod(0o755)
+    subprocess.run(['git', '-C', str(repo), 'config', '--unset', 'core.fileMode'], capture_output=True)
+    code, text = run(tagged, SECRETS)
+    check('source clean again after the hidden-change cases', code == 1 and 'could not be read' in text,
+          f'exit {code}: {text.strip()}')
     clean('source with local changes')
 
     # Secrets: all 16 combinations, on the tag commit.

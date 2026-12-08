@@ -66,6 +66,10 @@ class SecureConfig(context: Context) : VehiclePreferences {
     var cornerStyle: CornerStyle
         get() = CornerStyle.of(text("corner_style", null))
         set(value) { prefs.edit { putString("corner_style", value.code) } }
+    /** False when a server address is stored but cannot be read as text (a damaged file): not the same as none. */
+    val baseUrlReadable: Boolean
+        get() = runCatching { !prefs.contains("server") || prefs.getString("server", null) != null }.getOrDefault(false)
+
     var baseUrl: String
         get() = text("server", "").orEmpty()
         set(value) {
@@ -127,6 +131,28 @@ class SecureConfig(context: Context) : VehiclePreferences {
         ReminderAlertChanges.changed()
     }
 
+    /**
+     * Forgets what this device keeps for [vehicleId] on the current server: its nickname and hidden flag, and the
+     * last-used and favourite vehicle when they are this one. Written to disk before it returns (false when the
+     * write failed). Used when LubeLogger confirmed the vehicle deleted, and when it gives a new vehicle an ID an
+     * earlier vehicle may have had (LubeLogger reuses IDs after a restart).
+     */
+    // commit(), not apply(): the result says whether the write reached the disk, and the write lock is released only
+    // after it did; the KTX edit block cannot return that result.
+    // The disk write runs outside ReminderAlertLock, so a settings tap never waits for it; the counts before and after
+    // it make a reminder check deciding meanwhile record nothing and withdraw.
+    @android.annotation.SuppressLint("ApplySharedPref", "UseKtx")
+    fun forgetVehicle(vehicleId: VehicleId): Boolean {
+        synchronized(ReminderAlertLock) { ReminderAlertChanges.vehicleForgotten() }
+        val editor = prefs.edit().remove(nicknamePreferenceKey(vehicleId))
+            .remove(MaintenanceRules.visibilityPreferenceKey(baseUrl, vehicleId))
+        if (lastVehicleId == vehicleId) editor.putInt("last_vehicle", -1)
+        if (favoriteVehicleId == vehicleId) editor.putInt("favorite_vehicle", -1)
+        val written = editor.commit()
+        synchronized(ReminderAlertLock) { ReminderAlertChanges.changed() }
+        return written
+    }
+
     var historyNewestFirst: Boolean
         get() = flag("history_newest_first", true)
         set(value) { prefs.edit { putBoolean("history_newest_first", value) } }
@@ -176,6 +202,16 @@ class SecureConfig(context: Context) : VehiclePreferences {
 
     fun readApiKey(): String? = readEncryptedKey("encrypted_key")
 
+    /** The stored primary key, or why there is none: [KeyRead.None] when none (or a blank one) is stored,
+     * [KeyRead.Unreadable] when one is stored but cannot be decrypted. */
+    fun readApiKeyState(): KeyRead = readEncryptedKeyState("encrypted_key")
+
+    sealed interface KeyRead {
+        data class Key(val value: String) : KeyRead
+        data object None : KeyRead
+        data object Unreadable : KeyRead
+    }
+
     /** Optional deletion-only credential, always bound to the current Editor/server setup. */
     fun readManagerKey(): String? = if (isEditorKeyConfigured())
         readEncryptedKey("encrypted_manager_key")?.takeIf { it.isNotBlank() }
@@ -205,15 +241,19 @@ class SecureConfig(context: Context) : VehiclePreferences {
         prefs.edit { remove("encrypted_geoapify_key") }
     }
 
-    private fun readEncryptedKey(slot: String): String? {
-        val data = text(slot, null) ?: return null
+    private fun readEncryptedKey(slot: String): String? = (readEncryptedKeyState(slot) as? KeyRead.Key)?.value
+
+    private fun readEncryptedKeyState(slot: String): KeyRead {
+        // Absent is no key; present but not readable as text (a damaged file) is unreadable, never absent.
+        if (!runCatching { prefs.contains(slot) }.getOrDefault(true)) return KeyRead.None
+        val data = text(slot, null) ?: return KeyRead.Unreadable
         return runCatching {
             val parts = data.split(":", limit = 2)
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, secretKey(),
                 GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
             String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8)
-        }.getOrNull()
+        }.fold({ if (it.isBlank()) KeyRead.None else KeyRead.Key(it) }, { KeyRead.Unreadable })
     }
 
     fun disconnect() {

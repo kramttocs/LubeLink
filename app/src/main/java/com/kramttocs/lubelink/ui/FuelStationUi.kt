@@ -53,6 +53,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -536,17 +537,13 @@ internal fun FuelStationPickerDialog(
                     color = MaterialTheme.colorScheme.error) }
                 providerFallbackNotice?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (stationProvider == StationSearchProvider.GEOAPIFY && nearby.isNotEmpty()) {
-                    Text("Station data: Powered by Geoapify · © OpenStreetMap contributors",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
                 mapStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                if (nearbyView == StationNearbyView.MAP && (mapViewport != null ||
-                        filtered.any { it.latitude != null && it.longitude != null })) {
+                val mapShown = nearbyView == StationNearbyView.MAP && (mapViewport != null ||
+                    filtered.any { it.latitude != null && it.longitude != null })
+                if (mapShown) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        StationMap(filtered, onSelect = { selectStation(it) },
+                        LocalStationMapView.current.Show(filtered, onSelect = { selectStation(it) },
                             viewport = mapViewport,
                             cameraRevision = cameraRevision,
                             onUserMoved = { moved, bounds ->
@@ -609,6 +606,12 @@ internal fun FuelStationPickerDialog(
                         }
                     }
                 }
+                // OD-86: under the map, its sources (only where there is a map); under the results, theirs, from
+                // whichever provider found them.
+                if (mapShown) CreditLinks(ServiceCredits.forMap, Modifier.testTag("map-credits"))
+                stationProvider?.takeIf { nearby.isNotEmpty() }?.let { provider ->
+                    CreditLinks(ServiceCredits.forStations(provider), lead = "Station data:")
+                }
                 visibleSelection?.let { station ->
                     val favorite = com.kramttocs.lubelink.core.FuelFavoriteRules.findFavorite(favorites, station)
                     val displayAddress = confirmedAddress?.takeIf { it.first == station }?.second
@@ -646,8 +649,6 @@ internal fun FuelStationPickerDialog(
                     }
                 } ?: Text("Tap a pin or station to choose it. Star saves a favorite.",
                     style = MaterialTheme.typography.bodySmall)
-                Text("Maps © OpenFreeMap · Data © OpenStreetMap contributors",
-                    style = MaterialTheme.typography.labelSmall)
             }
         }
     }

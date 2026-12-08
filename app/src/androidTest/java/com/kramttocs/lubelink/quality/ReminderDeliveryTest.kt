@@ -13,6 +13,7 @@ import com.kramttocs.lubelink.core.AlertLevel
 import com.kramttocs.lubelink.core.GarageData
 import com.kramttocs.lubelink.core.MaintenanceReminder
 import com.kramttocs.lubelink.core.NotificationRules
+import com.kramttocs.lubelink.core.ReminderAlertChanges
 import com.kramttocs.lubelink.core.ReminderAlertCommit
 import com.kramttocs.lubelink.core.ReminderId
 import com.kramttocs.lubelink.core.ReminderNotificationScheduler
@@ -78,7 +79,7 @@ class ReminderDeliveryTest {
         ReminderNotificationScheduler.ensureChannel(context)
         assertTrue("control: permission granted and channel on", ReminderNotificationScheduler.canPost(context))
         val manager = context.getSystemService(NotificationManager::class.java)
-        val result = ReminderAlertCommit.commit(context, config, scope, epoch, garage, post = { notification ->
+        val result = ReminderAlertCommit.commit(context, config, scope, epoch, garage, ReminderAlertChanges.vehicles, post = { notification ->
             manager.createNotificationChannel(NotificationChannel(ReminderNotificationScheduler.CHANNEL_ID,
                 "Maintenance reminders", NotificationManager.IMPORTANCE_NONE)) // the user's "off" switch
             NotificationManagerCompat.from(context).notify(18218, notification)
@@ -101,7 +102,7 @@ class ReminderDeliveryTest {
         assertFalse(ReminderNotificationScheduler.canPost(context))
         val posted = AtomicBoolean(false)
         // The production canPost, not a stub.
-        assertTrue(ReminderAlertCommit.commit(context, config, scope, epoch, garage, post = { posted.set(true); true }))
+        assertTrue(ReminderAlertCommit.commit(context, config, scope, epoch, garage, ReminderAlertChanges.vehicles, post = { posted.set(true); true }))
         assertFalse("a hidden notification must not be posted", posted.get())
         assertNull("nor counted as alerted, so it alerts once the channel is on again",
             alerts.previousRank(scope, eventKey))
@@ -121,7 +122,7 @@ class ReminderDeliveryTest {
         val checks = Thread {
             repeat(20) {
                 alerts.resetEvent(scope, eventKey) // so every check really posts
-                ReminderAlertCommit.commit(context, config, scope, epoch, garage, canPost = { true })
+                ReminderAlertCommit.commit(context, config, scope, epoch, garage, ReminderAlertChanges.vehicles, canPost = { true })
                 posts++
                 Thread.sleep(250)
             }
@@ -164,7 +165,7 @@ class ReminderDeliveryTest {
         val checks = Thread {
             while (running.get()) {
                 alerts.resetEvent(scope, eventKey)
-                ReminderAlertCommit.commit(context, config, scope, config.credentialEpoch, garage, canPost = { true })
+                ReminderAlertCommit.commit(context, config, scope, config.credentialEpoch, garage, ReminderAlertChanges.vehicles, canPost = { true })
                 Thread.sleep(250)
             }
         }.apply { start() }

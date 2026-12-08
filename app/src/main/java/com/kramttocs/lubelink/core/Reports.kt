@@ -49,9 +49,6 @@ object ReportRules {
         ReportPeriod.ALL_TIME -> null
     }
 
-    /** One row's cost, rounded to cents for display. Never added up: totals use [moneyTotal] (OD-77). */
-    fun readCost(value: String): BigDecimal? = exactCost(value)?.setScale(2, RoundingMode.HALF_UP)
-
     /** The one way a report adds money: the exact costs, rounded to cents once (OD-77). */
     fun moneyTotal(exactCosts: Iterable<BigDecimal>): BigDecimal =
         exactCosts.fold(BigDecimal.ZERO) { total, cost -> total + cost }.setScale(2, RoundingMode.HALF_UP)

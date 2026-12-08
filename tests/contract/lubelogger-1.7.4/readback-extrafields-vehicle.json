@@ -1,0 +1,37 @@
+[
+  {
+    "recordType": "GasRecord",
+    "extraFields": [
+      {
+        "name": "LubeLink Gas Station",
+        "isRequired": false,
+        "fieldType": "Text"
+      },
+      {
+        "name": "LubeLink Station Address",
+        "isRequired": false,
+        "fieldType": "Text"
+      }
+    ]
+  },
+  {
+    "recordType": "VehicleRecord",
+    "extraFields": [
+      {
+        "name": "Asset Tag",
+        "isRequired": false,
+        "fieldType": "Text"
+      },
+      {
+        "name": "Barn",
+        "isRequired": false,
+        "fieldType": "Text"
+      },
+      {
+        "name": "Seats",
+        "isRequired": false,
+        "fieldType": "Number"
+      }
+    ]
+  }
+]

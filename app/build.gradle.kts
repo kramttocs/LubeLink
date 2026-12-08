@@ -38,8 +38,8 @@ android {
         applicationId = "com.kramttocs.lubelink"
         minSdk = 30 // Android 11 and later (OD-81)
         targetSdk = 36
-        versionCode = 46
-        versionName = "1.0.2"
+        versionCode = 47
+        versionName = "1.0.3"
     }
     // No signing passwords or private keys are stored in this repository.
     // Release signing is opt-in through the developer's local environment.

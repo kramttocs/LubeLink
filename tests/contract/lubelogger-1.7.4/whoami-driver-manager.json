@@ -1,0 +1,6 @@
+{
+  "username": "synthetic-driver",
+  "emailAddress": "driver@example.invalid",
+  "isAdmin": false,
+  "isRoot": false
+}

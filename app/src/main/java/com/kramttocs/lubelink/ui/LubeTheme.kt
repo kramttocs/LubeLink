@@ -32,7 +32,7 @@ private val scheme = darkColorScheme(
 )
 
 /**
- * Corners (OD-53): Rounded uses SheepKeeper's radii, Square none. Screens use only the shape names below, never their
+ * Corners (OD-53): Rounded uses the radii below, Square none. Screens use only the shape names below, never their
  * own corners, so the choice reaches every screen; Material components take theirs from [material]. Always round in
  * both styles: status pills, Calendar dots and progress bars.
  */

@@ -197,7 +197,7 @@ object FuelStationLookup {
             connection.instanceFollowRedirects = false
             connection.connectTimeout = Timeouts.PROVIDER_CONNECT
             connection.readTimeout = Timeouts.OVERPASS_READ
-            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.2 (user-initiated fuel station lookup)")
+            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.3 (user-initiated fuel station lookup)")
             connection.setRequestProperty("Accept", "application/json")
             val code = connection.responseCode
             if (code !in 200..299) {
@@ -322,7 +322,7 @@ object FuelStationLookup {
             connection.connectTimeout = Timeouts.PROVIDER_CONNECT
             connection.readTimeout = Timeouts.GEOAPIFY_READ
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.2")
+            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.3")
             val code = connection.responseCode
             if (code !in 200..299) {
                 // Deliberately omit URLs, body and key from all public error messages.
@@ -360,7 +360,7 @@ object FuelStationLookup {
             connection.connectTimeout = Timeouts.PROVIDER_CONNECT
             connection.readTimeout = Timeouts.GEOAPIFY_READ
             connection.setRequestProperty("Accept", "application/json")
-            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.2")
+            connection.setRequestProperty("User-Agent", "LubeLink-Android/1.0.3")
             if (connection.responseCode !in 200..299)
                 throw java.io.IOException("Address suggestion unavailable (HTTP ${connection.responseCode})")
             val bytes = java.io.ByteArrayOutputStream()

@@ -7,7 +7,8 @@ if ! command -v kotlinc >/dev/null 2>&1 || ! command -v kotlin >/dev/null 2>&1; 
 fi
 # The networking harness compiles the production clients as a second module.
 # Kotlin's 256 MiB CLI default can GC-thrash during this compile.
-if ! kotlinc -version 2>&1 | grep -q 'kotlinc-jvm 2.1.20'; then
+kotlinc_version=$(kotlinc -version 2>&1) || true
+if [[ $kotlinc_version != *'kotlinc-jvm 2.1.20'* ]]; then
   if [[ "${LUBELINK_ALLOW_UNPINNED_KOTLIN:-0}" == "1" ]]; then
     echo "WARNING: diagnostic only; non-pinned Kotlin compiler, not the v1.2 pinned compile gate" >&2
   else

@@ -31,6 +31,13 @@ internal object FormTextSaver {
 
     data class Resolved(val text: String, val lost: Boolean)
 
+    /** What a restored form says about [fields] whose typed text was not kept: they show LubeLogger's value
+     * ([fromLubeLogger], an Edit) or no text. */
+    fun notKeptMessage(fields: List<String>, fromLubeLogger: Boolean): String =
+        "Android closed LubeLink while this form was open. Your changes to ${fields.joinToString()} were too long to " +
+            "keep, so ${if (fields.size == 1) "it shows" else "they show"} " +
+            "${if (fromLubeLogger) "the value in LubeLogger" else "no text"}. Check before saving."
+
     /** The text for a restored [value], or null when it was saved as typed. */
     fun resolveSavedText(value: String, source: String?): Resolved? = when (value) {
         SAME_AS_SOURCE -> if (source != null) Resolved(source, lost = false) else Resolved("", lost = true)

@@ -37,6 +37,7 @@ LubeLink is an independent project and is not affiliated with LubeLogger.
 - **History and Calendar:** service, repair, upgrade and fuel records grouped by month with totals, including
   attachments.
 - **Add and edit records:** service, repair, upgrade and fuel, or start from a copy of an earlier record.
+- **Vehicles:** add a vehicle, edit its details, or delete it with the Manager key and a two-step confirmation.
 - **Gas stations:** pick a station from a map or a list of nearby ones, and keep favourites. Station names and
   addresses are saved with fuel records when LubeLogger has the two fields for them (see Setup).
 - **Reports:** expenses, fuel and maintenance for one vehicle or the whole garage, with cost per mile and an odometer

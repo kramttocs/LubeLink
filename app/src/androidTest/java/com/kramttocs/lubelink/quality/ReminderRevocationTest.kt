@@ -10,6 +10,7 @@ import com.kramttocs.lubelink.core.GarageData
 import com.kramttocs.lubelink.core.GarageSection
 import com.kramttocs.lubelink.core.MaintenanceReminder
 import com.kramttocs.lubelink.core.NotificationRules
+import com.kramttocs.lubelink.core.ReminderAlertChanges
 import com.kramttocs.lubelink.core.ReminderAlertCommit
 import com.kramttocs.lubelink.core.ReminderId
 import com.kramttocs.lubelink.core.ReminderNotificationScheduler
@@ -72,7 +73,7 @@ class ReminderRevocationTest {
     /** The step after the network read, with posting captured instead of shown. */
     private val withdrawn = java.util.concurrent.atomic.AtomicInteger()
     private fun commitAfterTheRead(stopped: Boolean = false, post: (Notification) -> Boolean = { posted += it; true }): Boolean =
-        ReminderAlertCommit.commit(context, config, scope, epoch, garage, stopped = { stopped }, canPost = { true },
+        ReminderAlertCommit.commit(context, config, scope, epoch, garage, ReminderAlertChanges.vehicles, stopped = { stopped }, canPost = { true },
             post = post, withdraw = { withdrawn.incrementAndGet() })
 
     private fun assertNothingPostedOrRecorded(result: Boolean) {
@@ -96,7 +97,7 @@ class ReminderRevocationTest {
         val lastSuccess = alerts.lastSuccess(scope)
         posted.clear()
         val withoutReminders = garage.copy(reminders = emptyList(), missing = setOf(GarageSection.REMINDERS))
-        val result = ReminderAlertCommit.commit(context, config, scope, epoch, withoutReminders, canPost = { true },
+        val result = ReminderAlertCommit.commit(context, config, scope, epoch, withoutReminders, ReminderAlertChanges.vehicles, canPost = { true },
             post = { posted += it; true }, withdraw = { withdrawn.incrementAndGet() })
         assertFalse("a check without reminders is not a successful check", result)
         assertTrue(posted.isEmpty())

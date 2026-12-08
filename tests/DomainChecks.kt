@@ -138,6 +138,30 @@ fun main() {
         checkThat(WriteSuccessNotice.message(intent).isNotBlank(),
             "success notice from typed intent $intent")
     }
+    // Vehicle writes: their codes round-trip; every damaged form reads as unknown (the lock is kept).
+    for (action in WriteAction.entries) for (id in listOf(null, VehicleId(4), VehicleId(123456789))) {
+        val intent = RecordWriteIntent.vehicle(action, id)
+        checkThat(RecordWriteIntent.fromPersistedCode(intent.persistedCode()) == intent, "vehicle intent ${intent.persistedCode()} round-trips")
+    }
+    checkThat(RecordWriteIntent.vehicle(WriteAction.DELETE, VehicleId(7)).persistedCode() == "DELETE:VEHICLE:7", "vehicle delete code")
+    checkThat(RecordWriteIntent.vehicle(WriteAction.ADD).persistedCode() == "ADD:VEHICLE", "vehicle add code")
+    // Every valid vehicle ID, ten digits included, reads back after a restart.
+    for (id in listOf(1, 1_000_000_000, 1_234_567_890, Int.MAX_VALUE)) {
+        val intent = RecordWriteIntent.vehicle(WriteAction.EDIT, VehicleId(id))
+        checkThat(RecordWriteIntent.fromPersistedCode(intent.persistedCode()) == intent, "vehicle $id round-trips through the marker")
+    }
+    for (damaged in listOf("DELETE:VEHICLE:", "DELETE:VEHICLE:x", "DELETE:VEHICLE:0", "DELETE:VEHICLE:-4", "DELETE:VEHICLE:4:5",
+            "DELETE:VEHICLE:2147483648", "DELETE:VEHICLE:05", "DELETE:VEHICLE:+5", "DELETE:VEHICLE: 5",
+            "EDIT:SERVICE:4", "REMOVE:VEHICLE", "ADD:BOAT", "ADD", "", "VEHICLE:ADD"))
+        checkThat(RecordWriteIntent.fromPersistedCode(damaged) == null, "damaged intent \"$damaged\" reads as unknown")
+    checkThat(runCatching { RecordWriteIntent(WriteAction.ADD, RecordKind.SERVICE, VehicleId(1)) }.isFailure,
+        "a record intent cannot carry a vehicle ID")
+    checkThat(WriteSuccessNotice.message(RecordWriteIntent.vehicle(WriteAction.ADD, VehicleId(4))) == "Vehicle added" &&
+        WriteSuccessNotice.message(RecordWriteIntent.vehicle(WriteAction.EDIT, VehicleId(4))) == "Vehicle updated" &&
+        WriteSuccessNotice.message(RecordWriteIntent.vehicle(WriteAction.DELETE, VehicleId(4))) == "Vehicle deleted", "vehicle notices")
+    checkThat(NotificationRules.eventKey(VehicleId(4), ReminderId(9)).startsWith(NotificationRules.vehicleEventPrefix(VehicleId(4))) &&
+        !NotificationRules.eventKey(VehicleId(40), ReminderId(9)).startsWith(NotificationRules.vehicleEventPrefix(VehicleId(4))),
+        "a vehicle's alert keys share a prefix no other vehicle's has")
     checkThat(WriteSuccessNotice.message(RecordWriteIntent(WriteAction.EDIT, RecordKind.SERVICE)) ==
         "Service record updated", "typed edit notice")
     val rows = ReportDataset(listOf(source.copy(cost = "12.345", date = "2026-10-01"), fuelSource.copy(date="2026-10-02")))
@@ -234,7 +258,6 @@ fun main() {
         "", "", emptyList(), RecordKind.SERVICE)
     checkThat(ReportRules.costTotal(listOf(costRow(1, "0.005"), costRow(2, "0.005"))) == BigDecimal("0.01"), "exact costs added, then rounded")
     checkThat(ReportRules.costTotal(listOf(costRow(1, "45.50"), costRow(2, "10.25"))) == BigDecimal("55.75"), "ordinary costs total unchanged")
-    checkThat(ReportRules.readCost("0.005") == BigDecimal("0.01"), "a single row still shows its cost rounded to cents")
     // Legacy US dates are read strictly: an impossible date is unreadable, never moved to a nearby day (review 2026-10-29).
     checkThat(MaintenanceRules.parseDate("2/30/2026") == null, "2/30/2026 is not a date")
     checkThat(MaintenanceRules.parseDate("4/31/26") == null, "4/31/26 is not a date")
@@ -264,7 +287,12 @@ fun main() {
     checkThat(fuelHalf.months.single().total == penny && fuelHalf.stations.single().total == penny, "Fuel month and station groups agree")
     val maintHalf = ReportRules.maintenance(serviceOnly, listOf(petrol), setOf(VehicleId(1)), ReportScope(), ReportPeriod.ALL_TIME, day)
     checkThat(maintHalf.totalSpent == penny, "Maintenance total adds exact costs")
+    checkThat(maintHalf.categories.single { it.name == RecordKind.SERVICE.label }.total == penny, "Maintenance type group adds exact costs")
+    checkThat(maintHalf.months.single().total == penny, "Maintenance month group adds exact costs")
     checkThat(ReportRules.costTotal(serviceOnly.records) == expHalf.total && expHalf.total == maintHalf.totalSpent,
         "History, Expenses and Maintenance agree on the same records")
+    // A vehicle with no year, make or model is labelled by one function.
+    checkThat(Vehicle(VehicleId(7), 0, "", "", "", false).displayName == MaintenanceRules.vehicleFallbackLabel(VehicleId(7)) &&
+        MaintenanceRules.vehicleFallbackLabel(VehicleId(7)) == "Vehicle 7", "vehicle fallback label from one function")
     println("Passed $checks LubeLink offline checks")
 }

@@ -313,6 +313,38 @@ fun main(args: Array<String>) = runBlocking {
         check(api.updateRecord(vehicle, vehicle.id, snapshot, snapshot.draft.copy(description = "Inspected")) == EditOutcome.SAVED)
         check(server.puts() == 1)
     }
+    // Vehicle add, edit and delete: a write whose reply is lost, delayed (408, 429), failed (500) or not JSON is sent
+    // exactly once and is uncertain, never a definite failure and never resent.
+    for (outcome in listOf("DROP", "408", "429", "500", "HTML")) {
+        run("VEHICLE_POST_$outcome", "vehicle add, reply $outcome: one POST, uncertain") { server ->
+            val api = LubeLoggerEditorApi(server.baseUrl, "synthetic-editor")
+            val draft = VehicleDraft.empty().copy(year = "2022", make = "Example", model = "Hatch", licensePlate = "TEST-NEW")
+            val failure = runCatching { api.addVehicle(draft, emptyList()) }.exceptionOrNull()
+            check(failure is VehicleWriteUncertainException && failure.idsBefore == setOf(VehicleId(1))) {
+                "Expected uncertain add; got ${failure?.javaClass?.name ?: "success"}: ${failure?.message}"
+            }
+            check(server.posts() == 1) { "POST sent ${server.posts()} times" }
+        }
+        run("VEHICLE_PUT_$outcome", "vehicle edit, reply $outcome: one PUT, uncertain") { server ->
+            val api = LubeLoggerEditorApi(server.baseUrl, "synthetic-editor")
+            val snapshot = api.loadEditableVehicle(vehicle)
+            val failure = runCatching { api.updateVehicle(snapshot, VehicleDraft.of(snapshot).copy(model = "Sedan LX")) }
+                .exceptionOrNull()
+            check(failure is VehicleWriteUncertainException && failure.vehicleId == vehicle.id) {
+                "Expected uncertain edit; got ${failure?.javaClass?.name ?: "success"}: ${failure?.message}"
+            }
+            check(server.puts() == 1) { "PUT sent ${server.puts()} times" }
+        }
+        run("VEHICLE_DELETE_$outcome", "vehicle delete, reply $outcome: one DELETE, uncertain") { server ->
+            val api = LubeLoggerManagerApi(server.baseUrl, "synthetic-manager")
+            val plan = api.prepareVehicleDelete(vehicle)
+            val failure = runCatching { api.deleteVehicle(plan) }.exceptionOrNull()
+            check(failure is VehicleWriteUncertainException && failure.vehicleId == vehicle.id) {
+                "Expected uncertain delete; got ${failure?.javaClass?.name ?: "success"}: ${failure?.message}"
+            }
+            check(server.deletes() == 1) { "DELETE sent ${server.deletes()} times" }
+        }
+    }
     println("Passed $passed synthetic HTTPS scenarios using the production write clients; $failed failed")
     check(failed == 0) { "$failed production-client scenarios failed" }
 }

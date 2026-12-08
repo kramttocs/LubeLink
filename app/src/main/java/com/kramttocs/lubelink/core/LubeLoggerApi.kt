@@ -134,11 +134,7 @@ internal class LubeLoggerApi(
             val type = read.identity(group, "recordType")
             for (field in read.objects(read.array(group, "extraFields"))) {
                 // The setup lists the type by name ("Text"); a record lists it by number. Either is accepted.
-                val fieldType = when (val value = if (field.isNull("fieldType")) null else field.opt("fieldType")) {
-                    is String -> value.ifBlank { read.fail("fieldType") }
-                    is Int, is Long -> value.toString()
-                    else -> read.fail("fieldType")
-                }
+                val fieldType = read.fieldType(field)
                 fields.add(ConfiguredField(type, read.identity(field, "name"), fieldType, read.boolean(field, "isRequired")))
             }
         }

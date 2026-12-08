@@ -7,11 +7,14 @@ import kotlinx.coroutines.runBlocking
  * (scripts/lubelogger-fixture.sh) through a localhost TLS front. Synthetic data only; the fixture
  * refuses to run against anything but the container it started. Behaviour tests of the read, Editor and Manager clients.
  *
- * Args: <pkcs12 keystore> <backend port> <viewer key> <editor key> <manager key>
+ * Args: <pkcs12 keystore> <backend port> <viewer key> <editor key> <manager key> <user editor key> <user manager key>
+ * (the last two belong to an ordinary user, not root, with the Wagon shared with it: as a real install's keys are).
  */
 fun main(args: Array<String>): Unit = runBlocking {
-    require(args.size == 5) { "keystore, backend port, viewer, editor and manager keys required" }
+    require(args.size == 7) { "keystore, backend port, viewer, editor, manager, user editor and user manager keys required" }
     val (keystore, port, viewerKey, editorKey, managerKey) = args
+    val userEditorKey = args[5]
+    val userManagerKey = args[6]
     TlsProxy(keystore, port.toInt()).use { proxy ->
         val base = proxy.baseUrl
         val reader = LubeLoggerApi(base, viewerKey)
@@ -221,6 +224,92 @@ fun main(args: Array<String>): Unit = runBlocking {
             val displayed = history(car).single { it.kind == RecordKind.FUEL && it.id == fuelId }
             manager.delete(manager.prepare(car, displayed))
             check(history(car).none { it.kind == RecordKind.FUEL && it.id == fuelId })
+        }
+
+        // Vehicle add, edit and delete, with an ordinary user's keys. Last, as they change the Wagon.
+        val userReader = LubeLoggerApi(base, userEditorKey)
+        val userEditor = LubeLoggerEditorApi(base, userEditorKey)
+        val userManager = LubeLoggerManagerApi(base, userManagerKey)
+        val forgotten = mutableListOf<VehicleId>()
+        val remember = { id: VehicleId -> forgotten += id; true }
+        suspend fun userVehicles() = userReader.loadGarage().vehicles
+
+        case("An ordinary user's Editor and Manager keys name the same user") {
+            check(userManager.verifySameAccount(userEditorKey))
+            check(userVehicles().map { it.model } == listOf("Wagon")) { "shared: ${userVehicles()}" }
+        }
+
+        val fields = userEditor.loadVehicleFields()
+        var plateCar: VehicleId? = null
+        case("Add a plate car: LubeLogger answers its ID, the user can reach it, every value reads back") {
+            val draft = VehicleDraft.empty().copy(year = "2022", make = " Synthetic ", model = "Hatch", licensePlate = "TEST-ADD",
+                tags = "synthetic-new  synthetic-new synthetic-city")
+            val id = VehicleWriteOperations.add(userEditor, draft, fields, remember)
+            plateCar = id
+            val shown = userVehicles().single { it.id == id }
+            check(shown.make == "Synthetic" && shown.model == "Hatch" && shown.details?.licensePlate == "TEST-ADD" &&
+                shown.details?.tags == listOf("synthetic-new", "synthetic-city")) { "added: $shown" }
+            check(forgotten == listOf(id)) { "cleared: $forgotten" }
+        }
+
+        case("Add a machine identified by a custom field, on diesel and engine hours: read back as entered") {
+            check(fields.map { it.name } == listOf("Asset Tag", "Barn")) { "fields: $fields" }
+            val draft = VehicleDraft("2020", "Synthetic", "Loader", "Asset Tag", "", VehicleFuel.DIESEL, useHours = true,
+                odometerOptional = true, tags = "synthetic-farm", fieldValues = mapOf("Asset Tag" to "DEMO-07", "Barn" to "North"))
+            val id = userEditor.addVehicle(draft, fields)
+            val shown = userVehicles().single { it.id == id }
+            check(shown.useHours && shown.details?.isDiesel == true) { "machine: $shown" }
+            val stored = userEditor.loadEditableVehicle(shown)
+            check(stored.identifier == "Asset Tag" && stored.identifierValue == "DEMO-07" && stored.odometerOptional &&
+                stored.extraFields.map { it.name to it.value } == listOf("Asset Tag" to "DEMO-07", "Barn" to "North")) { "stored: $stored" }
+        }
+
+        case("Edit the shared Wagon: every editable field changed; purchase details, diesel and the rest kept") {
+            val wagon = userVehicles().single { it.model == "Wagon" }
+            val before = userEditor.loadEditableVehicle(wagon)
+            val draft = VehicleDraft.of(before).copy(year = "2016", make = "Synthetic Motors", model = "Wagon LX",
+                licensePlate = "TEST-002", tags = "synthetic-family synthetic-road-trip")
+            check(userEditor.updateVehicle(before, draft) == EditOutcome.SAVED)
+            val after = userVehicles().single { it.id == wagon.id }
+            check(after.year == 2016 && after.make == "Synthetic Motors" && after.model == "Wagon LX") { "after: $after" }
+            check(after.details == VehicleDetails("TEST-002", isDiesel = true, purchaseDate = java.time.LocalDate.of(2019, 3, 14),
+                purchasePrice = java.math.BigDecimal(27450), soldDate = null, soldPrice = null,
+                tags = listOf("synthetic-family", "synthetic-road-trip"))) { "details: ${after.details}" }
+            val stored = userEditor.loadEditableVehicle(after)
+            check(stored.webOnly == before.webOnly && !stored.useHours && !stored.odometerOptional) { "kept: $stored" }
+            check(userEditor.updateVehicle(stored, VehicleDraft.of(stored)) == EditOutcome.NOTHING_TO_SAVE)
+        }
+
+        case("A vehicle the user cannot reach is never written: the Volt is not shared with it") {
+            val volt = LubeLoggerEditorApi(base, editorKey).loadEditableVehicle(ev)
+            val failure = runCatching { userEditor.updateVehicle(volt, VehicleDraft.of(volt).copy(model = "Volt LT")) }.exceptionOrNull()
+            check(failure is LubeLoggerEditorApi.EditorApiException && failure !is LubeLoggerEditorApi.WriteUncertainException) { "got $failure" }
+            check(reader.loadGarage().vehicles.single { it.id == ev.id }.model == "Volt")
+        }
+
+        case("An Editor key cannot delete a vehicle: refused, and the vehicle stays") {
+            val car = userVehicles().single { it.id == plateCar }
+            val notManager = LubeLoggerManagerApi(base, userEditorKey)
+            val failure = runCatching { notManager.deleteVehicle(notManager.prepareVehicleDelete(car)) }.exceptionOrNull()
+            check(failure is VehicleRefusedException && failure.message.orEmpty().contains("doesn't have permission")) { "got $failure" }
+            check(userVehicles().any { it.id == plateCar })
+        }
+
+        case("Delete with the user's Manager key: confirmed, absent, its records gone, its local settings cleared") {
+            val car = userVehicles().single { it.id == plateCar }
+            LubeLoggerEditorApi(base, userEditorKey).addRecord(car, car.id,
+                EditorDraft(RecordKind.SERVICE, "2026-10-20", "10", "Synthetic check", "1", "", ""))
+            forgotten.clear()
+            VehicleWriteOperations.delete(userManager, userManager.prepareVehicleDelete(car), remember)
+            check(userVehicles().none { it.id == car.id })
+            check(forgotten == listOf(car.id))
+            val records = LubeLoggerApi(base, editorKey).loadHistory(car.id, includeFuel = true)
+            // The other record types of a deleted vehicle read as empty; LubeLogger 1.7.4 answers the fuel-record read
+            // with an error instead (seen here), so no type that can be read still holds a record.
+            check(records.records.isEmpty() && records.missing.size < RecordKind.entries.size) { "records left: $records" }
+            // A second delete of the same vehicle is stopped by the check before sending: nothing is sent, nothing done.
+            val again = runCatching { userManager.deleteVehicle(VehicleDeletePlan(car, "stale")) }.exceptionOrNull()
+            check(again is LubeLoggerManagerApi.ManagerException) { "second delete: $again" }
         }
 
         println("Passed $passed real-server scenarios against disposable LubeLogger")

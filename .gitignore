@@ -50,3 +50,4 @@ id_ed25519*
 *.trace
 
 .kotlin/
+__pycache__/

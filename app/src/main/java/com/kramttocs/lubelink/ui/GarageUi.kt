@@ -57,7 +57,7 @@ import androidx.compose.ui.platform.LocalDensity
 internal fun GarageScreen(data: GarageData, api: LubeLoggerApi, refreshGeneration: Int,
                          nicknames: Map<VehicleId, String>, layout: SecureConfig.GarageLayout,
                          onManageVisibility: () -> Unit, onSelect: (VehicleId) -> Unit,
-                         onReports: () -> Unit, onAddVehicle: () -> Unit) {
+                         onReports: () -> Unit, onAddVehicle: () -> Unit, addOpensForm: Boolean = false) {
     // Like History, keep the title/action row outside either scrolling vehicle layout.
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
         GarageHeading(onReports)
@@ -69,7 +69,7 @@ internal fun GarageScreen(data: GarageData, api: LubeLoggerApi, refreshGeneratio
                 Text("All vehicles are hidden in LubeLink. They are still stored in LubeLogger.",
                     style = MaterialTheme.typography.bodyMedium)
                 OutlinedButton(onClick = onManageVisibility) { Text("Manage vehicle visibility in Settings") }
-                AddVehicleTile(onAddVehicle, Modifier.height(GRID_TILE_HEIGHT))
+                AddVehicleTile(onAddVehicle, addOpensForm, Modifier.height(GRID_TILE_HEIGHT))
             }
         } else if (layout == SecureConfig.GarageLayout.GRID) {
             LazyVerticalGrid(
@@ -82,7 +82,7 @@ internal fun GarageScreen(data: GarageData, api: LubeLoggerApi, refreshGeneratio
                 items(data.vehicles, key = { it.id.value }) { vehicle ->
                     GarageGridCard(vehicle, data, api, refreshGeneration, nicknames[vehicle.id], onSelect)
                 }
-                item(key = "add-vehicle") { AddVehicleTile(onAddVehicle, Modifier.fillMaxHeight().heightIn(min = GRID_TILE_HEIGHT)) }
+                item(key = "add-vehicle") { AddVehicleTile(onAddVehicle, addOpensForm, Modifier.fillMaxHeight().heightIn(min = GRID_TILE_HEIGHT)) }
             }
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth(), contentPadding = ScreenEndPadding,
@@ -90,7 +90,7 @@ internal fun GarageScreen(data: GarageData, api: LubeLoggerApi, refreshGeneratio
                 items(data.vehicles, key = { it.id.value }) { vehicle ->
                     GarageListCard(vehicle, data, api, refreshGeneration, nicknames[vehicle.id], onSelect)
                 }
-                item(key = "add-vehicle") { AddVehicleTile(onAddVehicle, Modifier.height(LIST_TILE_HEIGHT)) }
+                item(key = "add-vehicle") { AddVehicleTile(onAddVehicle, addOpensForm, Modifier.height(LIST_TILE_HEIGHT)) }
             }
         }
     }
@@ -102,13 +102,13 @@ private val GRID_TILE_HEIGHT = 145.dp
 private val LIST_TILE_HEIGHT = 96.dp
 
 /**
- * OD-38: the last Garage tile, styled like LubeLogger's own: a dashed card with a large green "+". LubeLogger's API
- * cannot create a vehicle, and its add-vehicle form has no address of its own (it is a pop-up on the main page,
- * checked on LubeLogger 1.7.4), so the tile opens LubeLogger's main page in the browser, where its "+" opens the form.
- * The new vehicle shows here after the next refresh.
+ * OD-38: the last Garage tile, styled like LubeLogger's own: a dashed card with a large green "+". With an Editor key
+ * it opens LubeLink's Add form ([opensForm], OD-95); without one, LubeLogger's main page in the browser, where its own
+ * "+" opens LubeLogger's form (a pop-up with no address of its own, checked on LubeLogger 1.7.4), and the new vehicle
+ * shows here after the next refresh (OD-96).
  */
 @Composable
-internal fun AddVehicleTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun AddVehicleTile(onClick: () -> Unit, opensForm: Boolean, modifier: Modifier = Modifier) {
     val outline = MaterialTheme.colorScheme.outline
     val shape = panelShape
     val radius = LocalCorners.current.panelRadius
@@ -118,7 +118,9 @@ internal fun AddVehicleTile(onClick: () -> Unit, modifier: Modifier = Modifier) 
                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(10.dp.toPx(), 7.dp.toPx()))))
         }
         .clickable(onClick = onClick)
-        .semantics(mergeDescendants = true) { contentDescription = "Add a vehicle in LubeLogger" },
+        .semantics(mergeDescendants = true) {
+            contentDescription = if (opensForm) "Add a vehicle" else "Add a vehicle in LubeLogger"
+        },
         contentAlignment = Alignment.Center) {
         Icon(Icons.Outlined.Add, contentDescription = null, tint = AddGreen, modifier = Modifier.size(64.dp))
     }

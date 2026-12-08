@@ -31,7 +31,9 @@ object NotificationRules {
         lastRank == null || currentRank < lastRank
 
     fun scope(server: String, secret: String): String = sha256("$server\n$secret").take(24)
-    fun eventKey(vehicleId: VehicleId, reminderId: ReminderId): String = "v${vehicleId}_r$reminderId"
+    fun eventKey(vehicleId: VehicleId, reminderId: ReminderId): String = "${vehicleEventPrefix(vehicleId)}$reminderId"
+    /** What every [eventKey] of [vehicleId] starts with, and no other vehicle's ("v4_r" is not a prefix of "v40_r1"). */
+    fun vehicleEventPrefix(vehicleId: VehicleId): String = "v${vehicleId}_r"
     fun sha256(text: String): String = MessageDigest.getInstance("SHA-256")
         .digest(text.toByteArray(Charsets.UTF_8))
         .joinToString("") { "%02x".format(it) }

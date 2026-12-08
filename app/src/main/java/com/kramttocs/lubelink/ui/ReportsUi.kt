@@ -172,7 +172,7 @@ internal fun ReportsScreen(
         byId[id]?.let { MaintenanceRules.vehicleTitle(it, nicknames[id]) }
     } ?: "All vehicles"
     val labelFor: (VehicleId) -> String = { id ->
-        byId[id]?.let { MaintenanceRules.vehicleContextLabel(it, nicknames[id]) } ?: "Vehicle $id"
+        byId[id]?.let { MaintenanceRules.vehicleContextLabel(it, nicknames[id]) } ?: MaintenanceRules.vehicleFallbackLabel(id)
     }
     val drill: (String, List<ServiceRecord>) -> Unit = { label, rows ->
         selectedRows = label to rows

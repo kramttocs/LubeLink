@@ -1,6 +1,8 @@
 package com.kramttocs.lubelink.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,7 +51,9 @@ internal fun VehicleScreen(vehicle: Vehicle, data: GarageData, api: LubeLoggerAp
                           onLogReminder: ((MaintenanceReminder) -> Unit)?,
                           onEdit: ((ServiceRecord) -> Unit)?,
                           onCopy: ((ServiceRecord) -> Unit)?,
-                          onDelete: ((ServiceRecord) -> Unit)?) {
+                          onDelete: ((ServiceRecord) -> Unit)?,
+                          onEditVehicle: (() -> Unit)? = null,
+                          onDeleteVehicle: (() -> Unit)? = null) {
     val summary = data.summaries[vehicle.id]
     val reminders = MaintenanceRules.orderedReminders(data.reminders.filter { it.vehicleId == vehicle.id })
     var detail by remember(vehicle.id) { mutableStateOf<ServiceRecord?>(null) }
@@ -114,7 +118,9 @@ internal fun VehicleScreen(vehicle: Vehicle, data: GarageData, api: LubeLoggerAp
             onCopy = onCopy?.let { copy -> ({ detail = null; copy(record) }) },
             onDelete = onDelete?.let { remove -> ({ detail = null; remove(record) }) })
     }
-    if (showDetails) VehicleDetailsDialog(vehicle, MaintenanceRules.vehicleTitle(vehicle, nickname)) { showDetails = false }
+    if (showDetails) VehicleDetailsDialog(vehicle, MaintenanceRules.vehicleTitle(vehicle, nickname),
+        onEdit = onEditVehicle?.let { edit -> ({ showDetails = false; edit() }) },
+        onDelete = onDeleteVehicle?.let { remove -> ({ showDetails = false; remove() }) }) { showDetails = false }
     reminderDetail?.let { reminder ->
         ReminderDetailsDialog(reminder, vehicle.useHours,
             onLogService = onLogReminder?.let { start -> ({ reminderDetail = null; start(reminder) }) }
@@ -122,14 +128,24 @@ internal fun VehicleScreen(vehicle: Vehicle, data: GarageData, api: LubeLoggerAp
     }
 }
 
-/** OD-49: the read-only details LubeLogger sends for [vehicle]; they are edited in LubeLogger. */
+/** OD-49: the details LubeLogger sends for [vehicle]. With an Editor key, "Edit vehicle" opens LubeLink's form; with a
+ * Manager key, "Delete vehicle" opens the two-step delete (OD-95); each is absent (null) without its key. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun VehicleDetailsDialog(vehicle: Vehicle, vehicleLabel: String, dismiss: () -> Unit) {
+internal fun VehicleDetailsDialog(vehicle: Vehicle, vehicleLabel: String, onEdit: (() -> Unit)? = null,
+                                  onDelete: (() -> Unit)? = null, dismiss: () -> Unit) {
     AlertDialog(
         onDismissRequest = dismiss,
         title = { LubeDialogTitle("Vehicle details", vehicleLabel = vehicleLabel) },
         text = {
-            DialogBody(spacing = 8.dp) { VehicleDetailsBody(vehicle) }
+            DialogBody(spacing = 8.dp) {
+                VehicleDetailsBody(vehicle, editable = onEdit != null)
+                // Wraps onto two lines at large text, so neither action is pushed out of the dialog.
+                if (onEdit != null || onDelete != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    onEdit?.let { TextButton(onClick = it) { Text("Edit vehicle") } }
+                    onDelete?.let { TextButton(onClick = it) { Text("Delete vehicle", color = MaterialTheme.colorScheme.error) } }
+                }
+            }
         },
         confirmButton = { TextButton(onClick = dismiss) { Text("Close") } }
     )
@@ -138,7 +154,7 @@ internal fun VehicleDetailsDialog(vehicle: Vehicle, vehicleLabel: String, dismis
 /** The details dialog's rows. Label beside value at normal text; label above value once the text is enlarged, so a
  * label is never broken in the middle of a word in a phone-width dialog. */
 @Composable
-internal fun VehicleDetailsBody(vehicle: Vehicle) {
+internal fun VehicleDetailsBody(vehicle: Vehicle, editable: Boolean = false) {
     val details = vehicle.details
     if (details == null) { Text("LubeLink could not read this vehicle's details from LubeLogger."); return }
     val stacked = LocalDensity.current.fontScale > 1f
@@ -151,7 +167,7 @@ internal fun VehicleDetailsBody(vehicle: Vehicle) {
             Text(value, modifier = Modifier.weight(1.5f))
         }
     }
-    Text("From LubeLogger; edit them there.", style = MaterialTheme.typography.bodySmall,
+    Text(if (editable) "From LubeLogger. Purchase and sale details are edited there." else "From LubeLogger; edit them there.", style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 

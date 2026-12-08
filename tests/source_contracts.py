@@ -42,26 +42,50 @@ assert_has(r,'LubeLogger rejected the API key', 'bad key diagnosis')
 assert_has(source(ui/'SettingsUi.kt'),'if (granted) ReminderNotificationScheduler.checkNow(context)', 'notification permission grant')
 assert_has(source(ui/'SettingsUi.kt'),'OpenFreeMap supplies map tiles', 'map privacy disclosure')
 a=source(root/'app/build.gradle.kts')
-assert_has(a,'versionName = "1.0.2"', 'release version (OD-80)')
-assert_has(a,'versionCode = 46', 'release version code (OD-80)')
+assert_has(a,'versionName = "1.0.3"', 'release version (OD-108)')
+assert_has(a,'versionCode = 47', 'release version code (OD-108)')
 # The station lookups name the app's version in their User-Agent; it follows versionName.
 version = re.search(r'versionName = "([^"]+)"', a).group(1)
 agents = re.findall(r'LubeLink-Android/([0-9.]+)', source(core/'FuelStations.kt'))
 assert agents and all(v == version for v in agents), f'User-Agent versions {agents} differ from versionName {version}'
 assert_has(a,'applicationId = "com.kramttocs.lubelink"', 'production app identity (OD-02, 2026-10-19)')
 assert_has(a,'minSdk = 30', 'Android 11 and later (OD-81)')
-# Money is added only by ReportRules.moneyTotal (exact costs, rounded once, OD-77); the rounded row reader is never
-# called in app code, so no total can be built from rounded rows.
-main_src=root/'app/src/main/java'
-row_reader_calls=[f'{f.name}:{n}' for f in main_src.rglob('*.kt') for n,line in enumerate(f.read_text(encoding='utf-8').splitlines(),1)
-                  if 'readCost(' in line and 'fun readCost(' not in line]
-assert not row_reader_calls, f'Rounded row costs used in app code (totals must use moneyTotal): {row_reader_calls}'
-# Every script the CI workflow runs is run by scripts/run-local-gates.sh too, where that script exists (it is not
-# part of every copy of this repository).
+# A text built from a key for display is a label made by one function: "Vehicle <id>" only in
+# MaintenanceRules.vehicleFallbackLabel, nowhere else in app code.
+fallback_sites=[f'{f.name}:{n}' for f in (root/'app/src/main/java').rglob('*.kt')
+                for n,line in enumerate(f.read_text(encoding='utf-8').splitlines(),1)
+                if re.search(r'"Vehicle (\$|%|"\s*\+)|"Vehicle"\s*\+', line)]
+assert len(fallback_sites)==1 and fallback_sites[0].startswith('Domain.kt'), f'"Vehicle <id>" built outside its one function: {fallback_sites}'
+# ... and that one site is the function itself (the file alone is not the function).
+assert 'fun vehicleFallbackLabel(id: VehicleId): String = "Vehicle $id"' in source(core/'Domain.kt'), 'the one "Vehicle <id>" site is vehicleFallbackLabel'
+# Money is added only by ReportRules.moneyTotal (exact costs, rounded once, OD-77): the report code (core and UI) rounds
+# to cents in that one place, so no total can be built from rows rounded first. The spellings looked for: setScale,
+# BigDecimal.round, roundToInt/roundToLong, Math.round/floor/ceil/rint, floor/ceil, MathContext, RoundingMode and a
+# "%.Nf" format; others (integer division, a helper in another file) are left to the behavioural offline checks,
+# which cover every group the reports show. Rounding is allowed on
+# exactly three whole lines, each once (an exemption by substring let a cost be rounded inside the fold):
+# moneyTotal's single rounding of the exact sum, the zero amount, and the fuel price per gallon (a rate, not a total).
+rounding=re.compile(r'setScale\s*\(|\.round\s*\(|\broundTo(Int|Long)\b|\bMath\.(round|floor|ceil|rint)\b|\b(floor|ceil)\s*\(|MathContext|RoundingMode\.|%[0-9]*\.[0-9]+f')
+report_files=[root/'app/src/main/java/com/kramttocs/lubelink/core/Reports.kt', root/'app/src/main/java/com/kramttocs/lubelink/ui/ReportsUi.kt']
+allowed_rounding={
+    ('Reports.kt', 'exactCosts.fold(BigDecimal.ZERO) { total, cost -> total + cost }.setScale(2, RoundingMode.HALF_UP)'),
+    ('Reports.kt', 'val ZERO: BigDecimal = BigDecimal.ZERO.setScale(2)'),
+    ('Reports.kt', '?.divide(pricedGallons, 2, RoundingMode.HALF_UP)'),
+}
+rounding_lines=[(f.name, n, line.strip(), lines[n-2].strip() if n > 1 else '') for f in report_files
+                for lines in [f.read_text(encoding='utf-8').splitlines()] for n,line in enumerate(lines,1) if rounding.search(line)]
+rounding_sites=[f'{name}:{n}: {line}' for name,n,line,_ in rounding_lines if (name,line) not in allowed_rounding]
+assert not rounding_sites, f'Rounding in report code outside moneyTotal (totals must add exact costs): {rounding_sites}'
+seen=[(name,line) for name,_,line,_ in rounding_lines]
+assert sorted(seen)==sorted(allowed_rounding), f'Each allowed rounding line once: {seen}'
+assert [prev for name,_,line,prev in rounding_lines if 'exactCosts.fold' in line]==['fun moneyTotal(exactCosts: Iterable<BigDecimal>): BigDecimal ='], \
+    'the one rounding of a sum is moneyTotal\'s body'
+# Every script the CI workflow runs (Python, shell or PowerShell) is run by scripts/run-local-gates.sh too, where that
+# script exists (it is not part of every copy of this repository).
 local_gates=root/'scripts/run-local-gates.sh'
 gates=local_gates.read_text(encoding='utf-8') if local_gates.exists() else None
 workflow_text=(root/'.github/workflows/android-ci.yml').read_text(encoding='utf-8')
-ci_scripts=set(re.findall(r'(?<![/\w])(?:\./)?((?:scripts|tests|tools)/[A-Za-z0-9_./-]+\.(?:py|sh))', workflow_text))
+ci_scripts=set(re.findall(r'(?<![/\w])(?:\./)?((?:scripts|tests|tools)/[A-Za-z0-9_./-]+\.(?:py|sh|ps1))', workflow_text))
 # Not local by design: the signing script needs the release secrets (CI only; tests/release_signing_check.py runs
 # its logic locally), and the .github/scripts helpers only format CI annotations.
 ci_scripts-={'scripts/build-signed-release.sh'}

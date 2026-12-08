@@ -1,0 +1,26 @@
+[
+  {
+    "id": 9,
+    "imageLocation": "/defaults/noimage.png",
+    "mapLocation": "",
+    "year": 2022,
+    "make": "Synthetic",
+    "model": "Driver Car II",
+    "licensePlate": "TEST-USR",
+    "purchaseDate": "",
+    "soldDate": "",
+    "purchasePrice": 0,
+    "soldPrice": 0,
+    "isElectric": false,
+    "isDiesel": false,
+    "useHours": false,
+    "odometerOptional": false,
+    "extraFields": [],
+    "tags": [],
+    "hasOdometerAdjustment": false,
+    "odometerMultiplier": 1,
+    "odometerDifference": 0,
+    "dashboardMetrics": [],
+    "vehicleIdentifier": "LicensePlate"
+  }
+]

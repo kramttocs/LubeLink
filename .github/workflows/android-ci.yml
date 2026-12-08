@@ -46,26 +46,32 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
+      # Each Gradle gate runs with the plain console, and its work tasks must show they ran in this run (not UP-TO-DATE,
+      # FROM-CACHE, NO-SOURCE or SKIPPED): tools/ci/gradle_ran.py. A fresh checkout runs them all.
       - name: Assemble debug (compile gate)
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon --stacktrace :app:assembleDebug 2>&1 | tee -a ci-build.log
+          ./gradlew --no-daemon --stacktrace --console=plain :app:assembleDebug 2>&1 | tee gradle-step.log | tee -a ci-build.log
+          python3 tools/ci/gradle_ran.py gradle-step.log :app:compileDebugKotlin :app:packageDebug
       - name: JVM unit tests
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon :app:testDebugUnitTest 2>&1 | tee -a ci-build.log
+          ./gradlew --no-daemon --console=plain :app:testDebugUnitTest 2>&1 | tee gradle-step.log | tee -a ci-build.log
+          python3 tools/ci/gradle_ran.py gradle-step.log :app:compileDebugUnitTestKotlin :app:testDebugUnitTest
       - name: Compile instrumented tests
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon :app:assembleDebugAndroidTest 2>&1 | tee -a ci-build.log
+          ./gradlew --no-daemon --console=plain :app:assembleDebugAndroidTest 2>&1 | tee gradle-step.log | tee -a ci-build.log
+          python3 tools/ci/gradle_ran.py gradle-step.log :app:compileDebugAndroidTestKotlin :app:packageDebugAndroidTest
       - name: Lint
         shell: bash
         run: |
           set -o pipefail
-          ./gradlew --no-daemon :app:lintDebug 2>&1 | tee -a ci-build.log
+          ./gradlew --no-daemon --console=plain :app:lintDebug 2>&1 | tee gradle-step.log | tee -a ci-build.log
+          python3 tools/ci/gradle_ran.py gradle-step.log :app:lintAnalyzeDebug :app:lintAnalyzeDebugUnitTest :app:lintAnalyzeDebugAndroidTest :app:lintReportDebug
       - name: Report JVM unit test counts
         if: always()
         run: python3 tools/ci/junit_counts.py --annotate app/build/test-results
@@ -223,7 +229,7 @@ jobs:
           profile: pixel_6
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -wipe-data
-          script: bash -c "set -o pipefail; ./gradlew --no-daemon :app:connectedDebugAndroidTest 2>&1 | tee -a ci-instrumented.log"
+          script: bash -c "set -o pipefail; ./gradlew --no-daemon --console=plain :app:connectedDebugAndroidTest 2>&1 | tee gradle-step.log | tee -a ci-instrumented.log && python3 tools/ci/gradle_ran.py gradle-step.log :app:connectedDebugAndroidTest"
       - name: Report measurements logged by instrumented tests
         if: always()
         run: |
@@ -231,12 +237,19 @@ jobs:
             sed 's/^/::notice title=Main-thread wait::/' || true
           grep -rhoE "AlertActionTiming[^\r]*action=.*" app/build/outputs/androidTest-results 2>/dev/null | sort -u | head -8 |
             sed 's/^/::notice title=Main-thread actions::/' || true
+          grep -rhoE "TourSystemDialog[^\r]*before a picture: .*" app/build/outputs/androidTest-results 2>/dev/null | head -8 |
+            sed 's/^/::notice title=Screen tour::/' || true
       - name: Report instrumented test counts
         if: always()
         run: python3 tools/ci/junit_counts.py --annotate app/build/outputs/androidTest-results
       - name: Annotate first instrumented errors
         if: failure()
         run: python3 .github/scripts/annotate_failures.py "Instrumented tests" ci-instrumented.log
+      # Every shot of the tour at both sizes, as a PNG that decodes, and no FAILED picture.
+      - name: Check the screenshot run
+        if: always()
+        shell: bash
+        run: python3 -I tools/ci/check_screenshots.py app/build/outputs/connected_android_test_additional_output
       - name: Upload the screenshot run (realistic synthetic garage, normal and largest text)
         if: always()
         uses: actions/upload-artifact@v4
@@ -311,5 +324,5 @@ jobs:
         with:
           name: signed-release
           path: release-out/
-          retention-days: 90
+          retention-days: 30
           if-no-files-found: error

@@ -37,9 +37,9 @@ object WriteMarkerKeys {
     const val ACTIVE = "pending"
     const val INTENT = "pending_intent"
     /** Shown when a marker this build cannot read had to be replaced: the lock stays until the user has checked. */
-    const val UNREADABLE_DESCRIPTION = "A record change saved by a different LubeLink version was not confirmed"
+    const val UNREADABLE_DESCRIPTION = "A change saved by a different LubeLink version was not confirmed"
     /** Shown when the marker's value cannot be read in this build's format (a damaged file): the lock stays too. */
-    const val DAMAGED_DESCRIPTION = "A record change whose details LubeLink could not read was not confirmed"
+    const val DAMAGED_DESCRIPTION = "A change whose details LubeLink could not read was not confirmed"
 }
 
 object StoredFormatRules {

@@ -68,10 +68,10 @@ Clients: R = read client `LubeLoggerApi`, E = `LubeLoggerEditorApi`, M = `LubeLo
 | Call | Client · used by | Fields used |
 |---|---|---|
 | `GET /api/whoami` | R connection check · E key check · M same-account check | `username` (text). The Manager key must belong to the same user as the Editor key (compared ignoring case). |
-| `GET /api/vehicles` | R Garage · E, M vehicle check before every write | `id`, `year` (number); `make`, `model`, `imageLocation` (text); `useHours`, `isElectric` (boolean). Vehicle details, shown read-only in the vehicle page's ⓘ dialog: `licensePlate` (text), `isDiesel` (boolean), `purchaseDate`, `soldDate` (`yyyy-MM-dd`, or null or empty text when not set), `purchasePrice`, `soldPrice` (number, 0 when not set), `tags` (list of text). An unreadable detail makes only that vehicle's details "could not be read"; the Garage still loads. |
+| `GET /api/vehicles` | R Garage · E, M vehicle check before every write | `id`, `year` (number); `make`, `model`, `imageLocation` (text); `useHours`, `isElectric` (boolean). Vehicle details, shown read-only in the vehicle page's ⓘ dialog: `licensePlate` (text), `isDiesel` (boolean), `purchaseDate`, `soldDate` (`yyyy-MM-dd`, or null or empty text when not set), `purchasePrice`, `soldPrice` (number, 0 when not set), `tags` (list of text). An unreadable detail makes only that vehicle's details "could not be read"; the Garage still loads. Vehicle Add, Edit and Delete also read `vehicleIdentifier`, `odometerOptional`, `extraFields` (`name`, `value`, `fieldType`, `isRequired`), strictly: a missing or wrongly typed one sends you to LubeLogger's page to edit that vehicle, never a guess. A null tag is no tag. The fields only LubeLogger's page sets (photo, map location, purchase and sale, odometer adjustment, dashboard metrics) are compared before and after an edit, never shown or sent. |
 | `GET /api/vehicle/info` | R Garage | `vehicleData.id` (number); `lastReportedOdometer` (number or null); `urgentReminderCount`, `veryUrgentReminderCount`, `pastDueReminderCount`, `serviceRecordCount` (number) |
 | `GET /api/vehicle/reminders/all` | R Garage, Reminders, background reminder check | `id`, `vehicleId` (number); `description`, `urgency`, `metric`, `userMetric`, `dueDate`, `notes` (text); `dueOdometer`, `dueDays`, `dueDistance` (number or null); `isRecurring` (optional boolean) |
-| `GET /api/extrafields` | R Settings → Record Fields | per group: `recordType` (text), `extraFields` (list); per field: `name`, `fieldType`, `isRequired` |
+| `GET /api/extrafields` | R Settings → Record Fields · E vehicle Add form (the `VehicleRecord` group; no group = none set up) | per group: `recordType` (text), `extraFields` (list); per field: `name`, `fieldType`, `isRequired` |
 | `GET /api/vehicle/{servicerecords,repairrecords,upgraderecords}?vehicleId=N` | R History | `id`, `vehicleId` (number, must equal `N`); `date`, `description`, `notes`, `tags` (text); `odometer` (number or null); `cost` (number); `files` (list of `name`, `location`) |
 | `GET /api/vehicle/gasrecords?vehicleId=N&useMPG=true&useUKMPG=false` | R History | as above without `description`, plus `fuelConsumed`, `fuelEconomy` (number or null) and `extraFields` (list of `name` text and `value` text or null). The station name and address are the extra fields named `LubeLink Gas Station` and `LubeLink Station Address`. |
 | `GET /api/vehicle/<kind>/all` (fuel adds `?useMPG=true&useUKMPG=false`) | R Calendar, Reports | as the per-vehicle rows, across every vehicle the key can see |
@@ -86,8 +86,11 @@ Clients: R = read client `LubeLoggerApi`, E = `LubeLoggerEditorApi`, M = `LubeLo
 | `POST /api/vehicle/<kind>/add?vehicleId=N` | E add | `Date` (`yyyy-MM-dd`), `Odometer`, `Cost` (JSON number), `Notes`, `Tags`, plus `Description` (non-fuel) or `FuelConsumed` (JSON number), `IsFillToFull`, `MissedFuelUp` and `ExtraFields` (fuel). The answer must be `success: true` with a `recordId`. Decimals go as JSON numbers, which LubeLogger reads the same in every culture. |
 | `PUT /api/vehicle/<kind>/update` | E edit | `id`, `vehicleId`, `date`, `odometer`, `cost`, `notes`, `tags`, and `files` and `extraFields` exactly as read, plus `description` or the fuel fields as read. LubeLogger replaces `files` and `extraFields` with what is sent, so they are never left out. |
 | `DELETE /api/vehicle/<kind>/delete?id=R` | M delete | no body. A 400 or 404 answer is checked with a GET before it is reported. |
+| `POST /api/vehicles/add` | E add vehicle | `year` (JSON number), `make`, `model`, `identifier` (`LicensePlate` or a vehicle custom field's name), `licensePlate`, `fuelType` (`Gasoline`, `Diesel` or `Electric`), `useEngineHours`, `odometerOptional`, `tags` (one space-separated text), `extraFields` (the filled text custom fields). Values are sent trimmed and tags without repeats, as LubeLogger stores them. The answer must be `success: true` with a `vehicleId`; the vehicle is then read back and every value compared. |
+| `PUT /api/vehicles/update` | E edit vehicle | `id` plus every field of the add body, exactly as read, with only year, make, model, plate, tags and text custom field values changed. LubeLogger replaces what is sent and keeps what is not (photo, purchase and sale details…), and it can set diesel or electric but never clear them, so fuel is sent as stored and is changed on LubeLogger's page. An edit that changes nothing sends nothing; a vehicle changed since the form opened is not written. |
+| `DELETE /api/vehicles/delete?id=N` | M delete vehicle | no body. Deletes the vehicle and all its records. Only `success: true` followed by the vehicle's absence from a fresh vehicle list counts as deleted; any other answer leaves the write lock for you to check in LubeLogger. |
 
-LubeLink never creates vehicles or reminders; those are managed in LubeLogger.
+LubeLink never creates or changes reminders; those are managed in LubeLogger. A vehicle write's lost or unclear answer is never repeated: the write lock stays until you have checked the Garage in LubeLogger.
 
 ## Third-party calls
 
@@ -108,8 +111,9 @@ These are not API calls: LubeLink opens pages on your own server in the phone's 
 
 | Page | Opened from |
 |---|---|
-| `<server>/` | Reminders → "Manage reminders in LubeLogger"; the Garage's "+" tile (OD-38) |
+| `<server>/` | Reminders → "Manage reminders in LubeLogger"; the Garage's "+" tile without an Editor key (OD-38); "Open in LubeLogger" on the vehicle Add form |
 | `<server>/Home?tab=settings` | Settings → LubeLogger settings |
+| `<server>/Vehicle/Index?vehicleId=N` | "Open in LubeLogger" on the vehicle Edit form |
 
 ## Background work
 

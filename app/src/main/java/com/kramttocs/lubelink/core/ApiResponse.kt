@@ -33,16 +33,17 @@ internal class ResponseFields(private val source: String) {
 
     /**
      * Record [id] from a record list for [vehicleId], or null when the list, read in full, does not hold it. Every
-     * entry must be an object with this vehicle's ID and a numeric record ID, so a malformed or foreign answer fails
-     * instead of being taken to mean the record is gone. Two entries with this ID also fail.
+     * entry must be an object with this vehicle's ID and a positive record ID, and no record ID may appear twice, so a
+     * malformed or foreign answer fails instead of being taken to mean the record is gone.
      */
     fun recordWithId(array: JSONArray, vehicleId: VehicleId, id: RecordId): JSONObject? {
-        val matches = objects(array).filter { entry ->
+        val rows = objects(array).map { entry ->
             if (int(entry, "vehicleId") != vehicleId.value) fail("vehicleId")
-            int(entry, "id") == id.value
+            val rowId = int(entry, "id").takeIf { it > 0 } ?: fail("id")
+            rowId to entry
         }
-        if (matches.size > 1) fail("id (more than one record has it)")
-        return matches.singleOrNull()
+        unique(rows, "id (more than one record has it)") { it.first }
+        return rows.firstOrNull { it.first == id.value }?.second
     }
 
     fun obj(o: JSONObject, key: String): JSONObject = o.optJSONObject(key) ?: fail(key)
@@ -69,6 +70,14 @@ internal class ResponseFields(private val source: String) {
      * an account check that names nobody has not identified anyone. */
     fun identity(o: JSONObject, key: String): String =
         ((if (o.isNull(key)) null else o.opt(key)) as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: fail(key)
+
+    /** A custom field's type: its name ("Text") as the field setup lists it, or its whole-number code as a record or
+     * vehicle lists it. Any other value, a fractional number included, is unreadable. */
+    fun fieldType(o: JSONObject, key: String = "fieldType"): String = when (val value = if (o.isNull(key)) null else o.opt(key)) {
+        is String -> value.ifBlank { fail(key) }
+        is Int, is Long -> value.toString()
+        else -> fail(key)
+    }
 
     fun boolean(o: JSONObject, key: String): Boolean = when (val value = if (o.isNull(key)) null else o.opt(key)) {
         is Boolean -> value

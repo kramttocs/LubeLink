@@ -465,9 +465,7 @@ internal fun EditorRecordDialog(vehicles: List<Vehicle>, summaries: Map<VehicleI
                     "Your unsaved changes are still shown so you can note them, but they can't be saved " +
                     "over the newer version. Close and reopen Edit to start from it.",
                     color = MaterialTheme.colorScheme.error)
-                if (notKept.isNotEmpty()) Text("Android closed LubeLink while this form was open. Your changes to " +
-                    "${notKept.joinToString()} were too long to keep, so ${if (notKept.size == 1) "it shows" else "they show"} " +
-                    "${if (existingRecord != null) "the value in LubeLogger" else "no text"}. Check before saving.",
+                if (notKept.isNotEmpty()) Text(FormTextSaver.notKeptMessage(notKept, fromLubeLogger = existingRecord != null),
                     color = MaterialTheme.colorScheme.error)
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
